@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use deply_core::{ApplicationId, DeploymentId};
 use deply_database::ApplicationRecord;
-use deply_proxy::{Route, Visibility, candidate_hostname};
+use deply_proxy::{Route, Visibility};
 
 use crate::{ControlError, DeploymentEngine};
 
@@ -10,7 +10,6 @@ pub struct Candidate {
     application_id: ApplicationId,
     hostname: String,
     upstream: String,
-    deployment_id: DeploymentId,
     receives_traffic: bool,
 }
 
@@ -31,7 +30,6 @@ impl DeploymentEngine {
             application_id: application.id,
             hostname: application.hostname(),
             upstream: self.upstream(id, application.port),
-            deployment_id: id,
             receives_traffic,
         });
         self.apply_routes(candidate.as_ref()).await
@@ -55,18 +53,11 @@ impl DeploymentEngine {
             })
             .collect();
         let mut routes = Vec::new();
-        if let Some(candidate) = candidate {
-            routes.push(Route {
-                hostname: candidate_hostname(candidate.deployment_id),
-                upstream: Some(candidate.upstream.clone()),
-                visibility: Visibility::Local,
-            });
-            if candidate.receives_traffic {
-                applications.insert(
-                    candidate.application_id,
-                    (candidate.hostname.clone(), candidate.upstream.clone()),
-                );
-            }
+        if let Some(candidate) = candidate.filter(|candidate| candidate.receives_traffic) {
+            applications.insert(
+                candidate.application_id,
+                (candidate.hostname.clone(), candidate.upstream.clone()),
+            );
         }
         for domain in self.database.list_domains().await? {
             if domain.verified_at.is_some() {
@@ -88,7 +79,8 @@ impl DeploymentEngine {
                     visibility: Visibility::Local,
                 }),
         );
-        Ok(self.proxy.apply(&routes).await?)
+        let upstream = candidate.map(|candidate| candidate.upstream.clone());
+        Ok(self.proxy.apply(routes, upstream).await?)
     }
 
     fn upstream(&self, id: DeploymentId, port: i32) -> String {

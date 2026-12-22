@@ -39,8 +39,8 @@ queued → preparing → building → built → starting → health_checking →
 2. The worker resolves the branch to a commit through GitHub.
 3. BuildKit clones that commit and builds it inside a disposable container. The repository never touches the server's disk outside the sandbox.
 4. The image is streamed into Docker and from then on identified by its content ID.
-5. The container starts on the application's private network. Caddy gets a temporary route with an unguessable host name, used only for the health check.
-6. After a successful response within 60 seconds, Caddy moves the public route to the new container. The old one keeps running for 5 more seconds, then stops.
+5. The container starts on the application's private network. A separate Caddy route with an unguessable host name, used only for health checks, points to it.
+6. After a successful response within 60 seconds, Caddy moves the public route to the new container. The old one keeps running for 5 more seconds, then stops. Caddy reads the address of each application from a file, so a new version only replaces that file. Reloading the configuration would drop open connections; it happens only when the list of host names changes, for example after the first deployment of an application or when a domain is added.
 7. Any failure removes the new container and leaves the old one live. Infrastructure errors are retried up to 3 times. Build and health check failures are not.
 
 A version that has been replaced has the status `successful`. Each deployment keeps its own port and health check path, so new settings apply from the next deployment and never affect the live version.

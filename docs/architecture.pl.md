@@ -39,8 +39,8 @@ queued → preparing → building → built → starting → health_checking →
 2. Worker zamienia gałąź na commit przez GitHub.
 3. BuildKit klonuje ten commit i buduje go w jednorazowym kontenerze. Repozytorium nie trafia na dysk serwera poza izolacją.
 4. Obraz jest przesyłany strumieniem do Dockera i od tej pory wskazywany po identyfikatorze treści.
-5. Kontener startuje w prywatnej sieci aplikacji. Caddy dostaje tymczasową trasę o niezgadywalnej nazwie, używaną tylko do health checku.
-6. Po poprawnej odpowiedzi w ciągu 60 sekund Caddy przenosi publiczną trasę na nowy kontener. Stary działa jeszcze 5 sekund i się zatrzymuje.
+5. Kontener startuje w prywatnej sieci aplikacji. Wskazuje na niego osobna trasa Caddy o niezgadywalnej nazwie, używana tylko do health checków.
+6. Po poprawnej odpowiedzi w ciągu 60 sekund Caddy przenosi publiczną trasę na nowy kontener. Stary działa jeszcze 5 sekund i się zatrzymuje. Caddy czyta adres każdej aplikacji z pliku, więc nowa wersja tylko podmienia ten plik. Przeładowanie konfiguracji zrywałoby otwarte połączenia; zdarza się tylko przy zmianie listy nazw, na przykład po pierwszym wdrożeniu aplikacji albo dodaniu domeny.
 7. Każdy błąd usuwa nowy kontener i zostawia stary. Błędy infrastruktury są ponawiane do 3 razy, a błędy builda i health checku nie.
 
 Zastąpiona wersja ma status `successful`. Każde wdrożenie pamięta własny port i ścieżkę health checku, więc nowe ustawienia działają od następnego wdrożenia i nie ruszają działającej wersji.

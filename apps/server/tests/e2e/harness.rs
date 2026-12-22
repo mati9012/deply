@@ -329,6 +329,16 @@ impl Stack {
         self.containers("app")
     }
 
+    pub fn proxy_reloads(&self) -> Result<usize> {
+        let logs = Command::new("docker")
+            .args(["logs", &format!("{}-proxy", self.instance)])
+            .output()?;
+        ensure!(logs.status.success(), "the proxy has no logs");
+        Ok(String::from_utf8_lossy(&logs.stderr)
+            .matches("servers shutting down")
+            .count())
+    }
+
     pub fn containers(&self, role: &str) -> Result<Vec<String>> {
         let names = docker(&[
             "ps",
