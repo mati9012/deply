@@ -3,6 +3,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU16, Ordering},
     time::Duration,
 };
 
@@ -21,6 +22,8 @@ const POSTGRES_IMAGE: &str =
     "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325";
 const GIT_IMAGE: &str = "deply-e2e-git-server";
 const GIT_HOST: &str = "git-server.test";
+const FIRST_EPHEMERAL_PORT: u16 = 32768;
+static NEXT_PORT: AtomicU16 = AtomicU16::new(20000);
 const READY_DEADLINE: Duration = Duration::from_secs(60);
 const DEPLOYMENT_DEADLINE: Duration = Duration::from_secs(180);
 pub const OWNER_EMAIL: &str = "owner@example.test";
@@ -549,8 +552,11 @@ fn docker_socket() -> Result<PathBuf> {
 }
 
 async fn free_port() -> Result<u16> {
-    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await?
-        .local_addr()?
-        .port())
+    loop {
+        let port = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
+        ensure!(port < FIRST_EPHEMERAL_PORT, "no free port");
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+            return Ok(port);
+        }
+    }
 }
