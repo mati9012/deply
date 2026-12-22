@@ -10,6 +10,8 @@ pub enum DatabaseError {
     InvalidSetupCode,
     #[error("another deployment of this application is in progress")]
     DeploymentInProgress,
+    #[error("the application has no live version")]
+    NotDeployed,
     #[error("the deployment changed state in the meantime")]
     StaleDeployment,
     #[error("another Deply server already uses this database")]

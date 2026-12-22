@@ -22,7 +22,8 @@ visitor ──> Caddy ──> application container (private network)
 | `git` | Resolves a GitHub branch to a commit |
 | `runtime` | `ContainerRuntime` trait and its Docker implementation |
 | `proxy` | Caddy configuration and health probes |
-| `deployment` | Pipeline, retries, recovery |
+| `deployment` | Pipeline, retries, cancelling, recovery, application control, live events |
+| `monitoring` | Application state, CPU and memory history, server usage |
 | `api` | HTTP routes and request guards |
 | `apps/server` | Configuration, the `server` and `setup` commands, end-to-end tests |
 
@@ -40,7 +41,19 @@ queued → preparing → building → built → starting → health_checking →
 6. After a successful response within 60 seconds, Caddy moves the public route to the new container. The old one keeps running for 5 more seconds, then stops.
 7. Any failure removes the new container and leaves the old one live. Infrastructure errors are retried up to 3 times. Build and health check failures are not.
 
-A version that has been replaced has the status `successful`.
+A version that has been replaced has the status `successful`. Each deployment keeps its own port and health check path, so new settings apply from the next deployment and never affect the live version.
+
+Deply numbers versions itself: `v0.1.0`, `v0.1.1` and so on. Restoring a version creates a new deployment that keeps the old version number and image, and goes straight from `preparing` to `starting`.
+
+A deployment can be cancelled until `switching_traffic`. The worker stops the build or the new container and the old version stays live.
+
+## Live events
+
+`/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
+
+Containers are measured every 10 seconds. The last hour stays in memory and is lost when Deply restarts.
+
+## Recovery
 
 On start, Deply puts interrupted jobs back in the queue, removes unfinished containers, starts missing live applications and reloads the Caddy routes. A PostgreSQL lock allows only one server per database.
 
@@ -54,6 +67,9 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Reverse proxy | Caddy | Automatic HTTPS later, no Docker socket needed |
 | First start | One-time code, loopback only | Nobody else can claim the server first |
 | Git sources | Public repositories on github.com | No SSRF. Private ones come with the GitHub App |
+| Versions | Deply numbers them itself | Works without Git tags and writes nothing to GitHub |
+| Live updates | WebSocket | One channel for statuses and logs |
+| Metrics | Last hour in memory | No constant writes to the database |
 | License | AGPL-3.0-only | Hosted modifications stay open |
 | Changes | Pull requests to a protected `main` | Nothing lands without green CI |
 

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+request="${PATH_INFO#/repos/}"
+repository="/srv/git/${request%/commits/*}.git"
+subject="$(git -C "$repository" log -1 --format=%s "${request##*/}")"
+printf 'Content-Type: application/json\r\n\r\n{"commit":{"message":"%s"}}' "$subject"

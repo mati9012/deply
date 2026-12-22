@@ -1,5 +1,6 @@
 mod applications;
 mod audit;
+mod control;
 mod deployments;
 mod error;
 mod jobs;
@@ -15,12 +16,14 @@ use sqlx::{
 };
 
 pub use audit::{AuditEntry, AuditResult};
+pub use control::ApplicationLock;
 pub use deployments::{NewDeployment, RequestedDeployment};
 pub use error::DatabaseError;
 pub use jobs::ClaimedJob;
 pub use records::{
-    ApplicationRecord, DeploymentLogRecord, DeploymentRecord, LiveApplication, NewApplication,
-    ProjectRecord, SessionRecord,
+    ApplicationRecord, ApplicationSettings, DeploymentLogRecord, DeploymentRecord,
+    DeploymentStageRecord, DeploymentSummary, LiveApplication, NewApplication, ProjectRecord,
+    SessionRecord,
 };
 pub use sessions::NewSession;
 

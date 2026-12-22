@@ -88,6 +88,19 @@ impl Database {
         })
     }
 
+    pub async fn is_session_active(&self, token_hash: &str) -> Result<bool, DatabaseError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sessions
+                 WHERE token_hash = $1 AND expires_at > now() AND last_seen_at > $2
+             )",
+        )
+        .bind(token_hash)
+        .bind(OffsetDateTime::now_utc() - SESSION_IDLE_LIMIT)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     pub async fn find_password_hash(
         &self,
         email: &str,

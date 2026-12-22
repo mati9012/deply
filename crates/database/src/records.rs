@@ -1,6 +1,6 @@
 use deply_core::{
     ApplicationId, BranchName, CommitSha, DeploymentId, DeploymentStatus, HealthPath, ProjectId,
-    RepositoryName, ResourceLimits, Slug, UserId,
+    RepositoryName, ResourceLimits, Slug, UserId, Version,
 };
 use serde::Serialize;
 use sqlx::FromRow;
@@ -23,6 +23,10 @@ pub struct ProjectRecord {
 pub struct NewApplication {
     pub project_id: ProjectId,
     pub name: Slug,
+    pub settings: ApplicationSettings,
+}
+
+pub struct ApplicationSettings {
     pub repository: RepositoryName,
     pub branch: BranchName,
     pub port: u16,
@@ -43,6 +47,7 @@ pub struct ApplicationRecord {
     pub memory_mb: i32,
     pub cpu_millis: i32,
     pub live_deployment_id: Option<DeploymentId>,
+    pub is_stopped: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -68,16 +73,24 @@ pub struct LiveApplication {
     pub application: ApplicationRecord,
     pub deployment_id: DeploymentId,
     pub image_id: String,
+    pub live_port: i32,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Clone, Debug, Serialize, FromRow)]
 pub struct DeploymentRecord {
     pub id: DeploymentId,
     pub application_id: ApplicationId,
     pub number: i32,
+    pub version: Version,
+    pub replaces_version: Option<Version>,
+    pub is_restore: bool,
+    pub port: i32,
+    pub health_path: HealthPath,
     pub status: DeploymentStatus,
     pub commit_sha: Option<CommitSha>,
+    pub commit_message: Option<String>,
     pub image_id: Option<String>,
+    pub failed_stage: Option<DeploymentStatus>,
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -87,6 +100,22 @@ pub struct DeploymentRecord {
 }
 
 #[derive(Debug, Serialize, FromRow)]
+pub struct DeploymentSummary {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub deployment: DeploymentRecord,
+    pub application_name: String,
+    pub project_name: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct DeploymentStageRecord {
+    pub status: DeploymentStatus,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
 pub struct DeploymentLogRecord {
     pub id: i64,
     pub message: String,

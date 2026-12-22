@@ -45,11 +45,7 @@ impl Stack {
             postgres_port: free_port().await?,
             git_port: free_port().await?,
             server: None,
-            client: Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(20))
-                .build()?,
+            client: new_client()?,
             instance,
         };
         stack.start_postgres().await?;
@@ -136,6 +132,7 @@ impl Stack {
             .parse()?,
             github: GitHub::new(
                 format!("http://{GIT_HOST}:{}/cgi-bin/git", self.git_port).parse()?,
+                format!("http://{GIT_HOST}:{}/cgi-bin/api", self.git_port).parse()?,
                 Client::builder().no_proxy().resolve(GIT_HOST, git_address),
             )?,
             runtime: RuntimeConfig {
@@ -171,11 +168,13 @@ impl Stack {
         Ok(())
     }
 
-    pub async fn crash_server(&mut self) {
+    pub async fn crash_server(&mut self) -> Result<()> {
         if let Some(server) = self.server.take() {
             server.abort();
             server.await.ok();
         }
+        self.client = new_client()?;
+        Ok(())
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -335,6 +334,14 @@ impl Drop for Stack {
     }
 }
 
+fn new_client() -> Result<Client> {
+    Ok(Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()?)
+}
+
 fn remove_all(list: &[&str], remove: &[&str]) {
     let found = docker(list).unwrap_or_default();
     let targets: Vec<&str> = found.lines().collect();
@@ -396,18 +403,30 @@ impl Owner<'_> {
     }
 
     pub async fn request_deployment(&self, application_id: &str) -> Result<String> {
-        let response = self
-            .call(
-                Method::POST,
-                &format!("/api/v1/apps/{application_id}/deploy"),
-                None,
-            )
-            .await?;
+        self.start_deployment(&format!("/api/v1/apps/{application_id}/deploy"))
+            .await
+    }
+
+    pub async fn start_deployment(&self, path: &str) -> Result<String> {
+        let response = self.call(Method::POST, path, None).await?;
         ensure!(
             response.status() == StatusCode::ACCEPTED,
             "deployment was not accepted"
         );
         text(&response.json().await?, "id")
+    }
+
+    pub async fn command(&self, path: &str) -> Result<StatusCode> {
+        Ok(self.call(Method::POST, path, None).await?.status())
+    }
+
+    pub async fn publish_application(&self, dockerfile: &str) -> Result<Value> {
+        self.stack.publish("user/web", dockerfile)?;
+        let project = self
+            .create("/api/v1/projects", &json!({ "name": "shop" }))
+            .await?;
+        self.create_application(&text(&project, "id")?, "web", "user/web")
+            .await
     }
 
     pub async fn wait_for_status(&self, deployment_id: &str, wanted: &[&str]) -> Result<Value> {

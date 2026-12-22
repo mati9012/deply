@@ -60,6 +60,10 @@ pub async fn reject_foreign_requests(
     }
 }
 
+pub fn is_from_panel(headers: &HeaderMap, state: &ApiState) -> bool {
+    headers.contains_key(header::ORIGIN) && is_same_origin(headers, &state.origin)
+}
+
 pub async fn log_request(request: Request, next: Next) -> Response {
     let started_at = Instant::now();
     let method = request.method().clone();

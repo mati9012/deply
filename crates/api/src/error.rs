@@ -7,6 +7,8 @@ use axum::{
 use deply_auth::PasswordHashingFailed;
 use deply_core::InvalidValue;
 use deply_database::DatabaseError;
+use deply_deployment::ControlError;
+use deply_monitoring::MonitoringError;
 use serde_json::json;
 
 #[derive(Debug)]
@@ -20,6 +22,8 @@ pub enum ApiError {
     MethodNotAllowed,
     AlreadyExists,
     DeploymentInProgress,
+    NotDeployed,
+    ActionUnavailable,
     BodyTooLarge,
     UnsupportedMediaType,
     TooManyAttempts,
@@ -68,6 +72,16 @@ impl ApiError {
                 "deployment_in_progress",
                 "Another deployment of this application is in progress.",
             ),
+            Self::NotDeployed => (
+                StatusCode::CONFLICT,
+                "not_deployed",
+                "This application has no live version yet.",
+            ),
+            Self::ActionUnavailable => (
+                StatusCode::CONFLICT,
+                "action_unavailable",
+                "This deployment can no longer be changed this way.",
+            ),
             Self::BodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "body_too_large",
@@ -108,11 +122,32 @@ impl From<DatabaseError> for ApiError {
             DatabaseError::AlreadyExists => Self::AlreadyExists,
             DatabaseError::InvalidSetupCode => Self::InvalidSetupCode,
             DatabaseError::DeploymentInProgress => Self::DeploymentInProgress,
+            DatabaseError::NotDeployed => Self::NotDeployed,
+            DatabaseError::StaleDeployment => Self::ActionUnavailable,
             other => {
                 tracing::error!(error = ?other, "database error");
                 Self::Internal
             }
         }
+    }
+}
+
+impl From<ControlError> for ApiError {
+    fn from(error: ControlError) -> Self {
+        match error {
+            ControlError::Database(error) => error.into(),
+            ControlError::Runtime(error) => {
+                tracing::error!(?error, "runtime error");
+                Self::Internal
+            }
+        }
+    }
+}
+
+impl From<MonitoringError> for ApiError {
+    fn from(error: MonitoringError) -> Self {
+        tracing::error!(?error, "monitoring error");
+        Self::Internal
     }
 }
 

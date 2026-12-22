@@ -6,7 +6,8 @@ use anyhow::{Context, Result};
 use deply_api::{ApiState, router};
 use deply_auth::{generate_setup_code, hash_setup_code};
 use deply_database::Database;
-use deply_deployment::DeploymentEngine;
+use deply_deployment::{DeploymentEngine, Events};
+use deply_monitoring::{Monitor, ServerStatus};
 use deply_proxy::Proxy;
 use deply_runtime::{ContainerRuntime, DockerRuntime};
 use tokio::net::TcpListener;
@@ -24,14 +25,27 @@ pub async fn serve(
     let _lock = database.lock_server().await?;
     let runtime: Arc<dyn ContainerRuntime> =
         Arc::new(DockerRuntime::connect(config.runtime).await?);
-    let engine = DeploymentEngine::new(
+    let events = Events::default();
+    let monitor = Arc::new(Monitor::new(
+        database.clone(),
+        Arc::clone(&runtime),
+        ServerStatus::new().context("could not read the server usage")?,
+    ));
+    let engine = Arc::new(DeploymentEngine::new(
         database.clone(),
         config.github,
         Arc::clone(&runtime),
         Proxy::new(runtime, config.proxy_port)?,
-    );
+        events.clone(),
+    ));
     engine.recover().await?;
-    let application = router(ApiState::new(database, &config.public_url)?);
+    let application = router(ApiState::new(
+        database,
+        Arc::clone(&engine),
+        events,
+        Arc::clone(&monitor),
+        &config.public_url,
+    )?);
     tracing::info!(address = %listener.local_addr()?, "Deply is ready");
     let server = axum::serve(
         listener,
@@ -41,6 +55,7 @@ pub async fn serve(
     tokio::select! {
         result = server => result.context("the HTTP server stopped"),
         () = engine.run() => Ok(()),
+        () = monitor.run() => Ok(()),
     }
 }
 

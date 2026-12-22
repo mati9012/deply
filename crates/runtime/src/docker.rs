@@ -1,6 +1,6 @@
 mod build;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, pin::pin};
 
 use async_trait::async_trait;
 use bollard::{
@@ -16,7 +16,7 @@ use bollard::{
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
         ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-        StopContainerOptionsBuilder,
+        StatsOptionsBuilder, StopContainerOptionsBuilder,
     },
 };
 use deply_core::{ApplicationId, DeploymentId, Failure};
@@ -24,8 +24,8 @@ use futures_util::{StreamExt, TryStreamExt};
 use tokio::io::AsyncWriteExt;
 
 use crate::{
-    ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState, RuntimeConfig,
-    RuntimeError, ServiceContainer, lines::LineBuffer,
+    ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState, ContainerStatus,
+    ContainerUsage, RuntimeConfig, RuntimeError, ServiceContainer, lines::LineBuffer,
 };
 
 const REQUEST_TIMEOUT_SECONDS: u64 = 300;
@@ -67,6 +67,10 @@ impl DockerRuntime {
 
     fn application_network(&self, id: ApplicationId) -> String {
         format!("{}-app-{id}", self.instance)
+    }
+
+    fn build_container(&self, id: DeploymentId) -> String {
+        self.resource_name(&format!("build-{id}"))
     }
 
     fn build_network(&self) -> String {
@@ -205,19 +209,63 @@ impl ContainerRuntime for DockerRuntime {
         self.create_and_start(&name, body).await
     }
 
-    async fn application_state(&self, id: DeploymentId) -> Result<ContainerState, RuntimeError> {
+    async fn application_status(&self, id: DeploymentId) -> Result<ContainerStatus, RuntimeError> {
         let name = self.application_host(id);
         let inspected = optional(self.docker.inspect_container(&name, None).await)?;
+        let restarts = inspected
+            .as_ref()
+            .and_then(|container| container.restart_count)
+            .unwrap_or_default();
         let Some(state) = inspected.and_then(|container| container.state) else {
-            return Ok(ContainerState::Missing);
+            return Ok(ContainerStatus {
+                state: ContainerState::Missing,
+                started_at: None,
+                restarts,
+            });
         };
-        Ok(if state.running.unwrap_or(false) {
-            ContainerState::Running
-        } else {
-            ContainerState::Exited {
-                code: state.exit_code.unwrap_or_default(),
-            }
+        let is_running = state.running.unwrap_or(false) && !state.restarting.unwrap_or(false);
+        Ok(ContainerStatus {
+            state: if is_running {
+                ContainerState::Running
+            } else {
+                ContainerState::Exited {
+                    code: state.exit_code.unwrap_or_default(),
+                }
+            },
+            started_at: state.started_at.filter(|_| is_running),
+            restarts,
         })
+    }
+
+    async fn application_usage(
+        &self,
+        id: DeploymentId,
+    ) -> Result<Option<ContainerUsage>, RuntimeError> {
+        let options = StatsOptionsBuilder::new()
+            .stream(false)
+            .one_shot(true)
+            .build();
+        let mut stats = pin!(self.docker.stats(&self.application_host(id), Some(options)));
+        let Some(stats) = stats.next().await.transpose()? else {
+            return Ok(None);
+        };
+        let cpu_nanoseconds = stats
+            .cpu_stats
+            .and_then(|cpu| cpu.cpu_usage)
+            .and_then(|usage| usage.total_usage);
+        let memory_bytes = stats.memory_stats.and_then(|memory| {
+            let reclaimable = memory
+                .stats
+                .and_then(|details| details.get("inactive_file").copied())
+                .unwrap_or_default();
+            memory.usage.map(|usage| usage.saturating_sub(reclaimable))
+        });
+        Ok(cpu_nanoseconds
+            .zip(memory_bytes)
+            .map(|(cpu_nanoseconds, memory_bytes)| ContainerUsage {
+                cpu_nanoseconds,
+                memory_bytes,
+            }))
     }
 
     async fn application_logs(&self, id: DeploymentId) -> Result<Vec<String>, RuntimeError> {
@@ -249,13 +297,25 @@ impl ContainerRuntime for DockerRuntime {
         Ok(())
     }
 
-    async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError> {
-        let name = self.application_host(id);
+    async fn stop_application(&self, id: DeploymentId) -> Result<(), RuntimeError> {
         let options = StopContainerOptionsBuilder::new()
             .t(STOP_TIMEOUT_SECONDS)
             .build();
-        optional(self.docker.stop_container(&name, Some(options)).await)?;
-        self.remove(&name).await
+        optional(
+            self.docker
+                .stop_container(&self.application_host(id), Some(options))
+                .await,
+        )?;
+        Ok(())
+    }
+
+    async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError> {
+        self.remove(&self.build_container(id)).await
+    }
+
+    async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError> {
+        self.stop_application(id).await?;
+        self.remove(&self.application_host(id)).await
     }
 
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError> {

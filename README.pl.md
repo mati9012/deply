@@ -15,12 +15,15 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 - Wdrożenia z publicznych repozytoriów GitHub z Dockerfile
 - Buildy w jednorazowym kontenerze BuildKit bez uprawnień, z limitem CPU, pamięci i czasu
 - Przełączanie bez przerwy: wersja, która nie przejdzie health checku, nigdy nie dostaje ruchu
-- Historia wdrożeń i logi builda
+- Historia wdrożeń, logi builda i zdarzenia na żywo przez WebSocket
+- Przywracanie wcześniejszej wersji bez builda, anulowanie wdrożenia
+- Zatrzymywanie, uruchamianie i restart aplikacji
+- CPU i pamięć każdej aplikacji z ostatniej godziny oraz zużycie serwera
 - Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie
 
 ## Czego jeszcze nie ma
 
-Panel, logi na żywo, zmienne środowiskowe i sekrety, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, rollback, metryki, zatrzymywanie i usuwanie aplikacji oraz installer.
+Panel, logi aplikacji na żywo, zmienne środowiskowe i sekrety, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
 
 ## Uruchomienie lokalne
 

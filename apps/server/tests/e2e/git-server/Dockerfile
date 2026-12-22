@@ -5,7 +5,7 @@ RUN apk add --no-cache busybox-extras git git-daemon \
     && git config --system user.name fixture \
     && git config --system user.email fixture@example.test \
     && mkdir -p /srv/www/cgi-bin /srv/git
-COPY git publish /usr/local/bin/
-RUN mv /usr/local/bin/git /srv/www/cgi-bin/git \
-    && chmod +x /srv/www/cgi-bin/git /usr/local/bin/publish
+COPY publish /usr/local/bin/
+COPY api git /srv/www/cgi-bin/
+RUN chmod +x /srv/www/cgi-bin/* /usr/local/bin/publish
 CMD ["busybox-extras", "httpd", "-f", "-p", "8000", "-h", "/srv/www"]

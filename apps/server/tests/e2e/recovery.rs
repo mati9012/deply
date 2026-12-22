@@ -26,7 +26,7 @@ async fn server_recovers_after_a_crash() -> Result<()> {
     )?;
     let interrupted = owner.request_deployment(&application_id).await?;
     owner.wait_for_status(&interrupted, &["building"]).await?;
-    stack.crash_server().await;
+    stack.crash_server().await?;
     assert_eq!(
         stack.visit(&hostname, "/").await?,
         (StatusCode::OK, "v1".to_owned())

@@ -15,12 +15,15 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Deployments from public GitHub repositories with a Dockerfile
 - Builds in a disposable, unprivileged BuildKit container with CPU, memory and time limits
 - Zero-downtime switching: a version that fails its health check never receives traffic
-- Deployment history and build logs
+- Deployment history, build logs and live events over WebSocket
+- Restoring an earlier version without a build, cancelling a deployment
+- Stopping, starting and restarting applications
+- CPU and memory of each application over the last hour, and the usage of the server
 - Recovery of applications and interrupted deployments after a restart
 
 ## Not built yet
 
-Web panel, live log streaming, environment variables and secrets, private repositories, webhooks, domains and HTTPS, databases, rollback, metrics, stop and delete actions, and the installer.
+Web panel, live application logs, environment variables and secrets, private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
 
 ## Run it locally
 
@@ -65,11 +68,21 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET | `/api/v1/auth/session` | Current session |
 | GET, POST | `/api/v1/projects` | List and create projects |
 | GET, POST | `/api/v1/projects/{id}/apps` | List and create applications |
-| GET | `/api/v1/apps/{id}` | Application details |
+| GET | `/api/v1/apps` | All applications with status, usage and latest deployment |
+| GET, PUT | `/api/v1/apps/{id}` | Application details and settings |
+| GET | `/api/v1/apps/{id}/status` | Container state, start time and restarts |
+| GET | `/api/v1/apps/{id}/metrics` | CPU and memory over the last hour |
+| POST | `/api/v1/apps/{id}/start`, `stop`, `restart` | Control the live version |
 | POST | `/api/v1/apps/{id}/deploy` | Deploy, with an optional `Idempotency-Key` |
 | GET | `/api/v1/apps/{id}/deployments` | Deployment history |
+| GET | `/api/v1/deployments` | Recent deployments of every application |
 | GET | `/api/v1/deployments/{id}` | Deployment details |
+| GET | `/api/v1/deployments/{id}/stages` | When each stage started |
+| POST | `/api/v1/deployments/{id}/cancel` | Cancel before traffic is switched |
+| POST | `/api/v1/deployments/{id}/restore` | Deploy this version again without a build |
 | GET | `/api/v1/deployments/{id}/logs?after=0` | Deployment log |
+| GET | `/api/v1/server` | CPU, memory and disk of the server |
+| GET | `/api/v1/ws` | Live events over WebSocket |
 
 ## More
 

@@ -22,7 +22,8 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | `git` | Zamiana gałęzi GitHub na commit |
 | `runtime` | Trait `ContainerRuntime` i jego implementacja dla Dockera |
 | `proxy` | Konfiguracja Caddy i health checki |
-| `deployment` | Przebieg wdrożenia, ponowienia, odtwarzanie |
+| `deployment` | Przebieg wdrożenia, ponowienia, anulowanie, odtwarzanie, sterowanie aplikacją, zdarzenia na żywo |
+| `monitoring` | Stan aplikacji, historia CPU i pamięci, zużycie serwera |
 | `api` | Trasy HTTP i ochrona żądań |
 | `apps/server` | Konfiguracja, polecenia `server` i `setup`, testy e2e |
 
@@ -40,7 +41,19 @@ queued → preparing → building → built → starting → health_checking →
 6. Po poprawnej odpowiedzi w ciągu 60 sekund Caddy przenosi publiczną trasę na nowy kontener. Stary działa jeszcze 5 sekund i się zatrzymuje.
 7. Każdy błąd usuwa nowy kontener i zostawia stary. Błędy infrastruktury są ponawiane do 3 razy, a błędy builda i health checku nie.
 
-Zastąpiona wersja ma status `successful`.
+Zastąpiona wersja ma status `successful`. Każde wdrożenie pamięta własny port i ścieżkę health checku, więc nowe ustawienia działają od następnego wdrożenia i nie ruszają działającej wersji.
+
+Deply sam numeruje wersje: `v0.1.0`, `v0.1.1` i tak dalej. Przywrócenie wersji tworzy nowe wdrożenie ze starym numerem wersji i obrazem, które przechodzi od razu z `preparing` do `starting`.
+
+Wdrożenie można anulować do etapu `switching_traffic`. Worker zatrzymuje build albo nowy kontener, a stara wersja działa dalej.
+
+## Zdarzenia na żywo
+
+`/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
+
+Kontenery są mierzone co 10 sekund. Ostatnia godzina jest w pamięci i znika po restarcie Deply.
+
+## Odtwarzanie
 
 Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone kontenery, uruchamia brakujące aplikacje i ładuje trasy Caddy. Blokada w PostgreSQL pozwala na jeden serwer na bazę.
 
@@ -54,6 +67,9 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Reverse proxy | Caddy | Później automatyczne HTTPS, bez socketu Dockera |
 | Pierwszy start | Jednorazowy kod, tylko loopback | Nikt inny nie przejmie serwera pierwszy |
 | Źródła Git | Publiczne repozytoria na github.com | Brak SSRF. Prywatne dojdą z GitHub App |
+| Wersje | Deply numeruje je sam | Działa bez tagów Git i nic nie zapisuje na GitHubie |
+| Dane na żywo | WebSocket | Jeden kanał na statusy i logi |
+| Metryki | Ostatnia godzina w pamięci | Bez ciągłych zapisów do bazy |
 | Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |
 | Zmiany | Pull requesty do chronionego `main` | Nic nie wchodzi bez zielonego CI |
 

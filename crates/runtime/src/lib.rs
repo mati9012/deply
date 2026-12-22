@@ -67,15 +67,34 @@ pub enum ContainerState {
     Missing,
 }
 
+#[derive(Clone, Debug)]
+pub struct ContainerStatus {
+    pub state: ContainerState,
+    pub started_at: Option<String>,
+    pub restarts: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ContainerUsage {
+    pub cpu_nanoseconds: u64,
+    pub memory_bytes: u64,
+}
+
 #[async_trait]
 pub trait ContainerRuntime: Send + Sync {
     async fn prepare(&self) -> Result<(), RuntimeError>;
     async fn build(&self, request: BuildRequest) -> Result<String, Failure>;
     async fn start_application(&self, container: &ApplicationContainer)
     -> Result<(), RuntimeError>;
-    async fn application_state(&self, id: DeploymentId) -> Result<ContainerState, RuntimeError>;
+    async fn application_status(&self, id: DeploymentId) -> Result<ContainerStatus, RuntimeError>;
+    async fn application_usage(
+        &self,
+        id: DeploymentId,
+    ) -> Result<Option<ContainerUsage>, RuntimeError>;
     async fn application_logs(&self, id: DeploymentId) -> Result<Vec<String>, RuntimeError>;
     async fn keep_application_running(&self, id: DeploymentId) -> Result<(), RuntimeError>;
+    async fn stop_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
+    async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError>;
     async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError>;
