@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
-use deply_core::{ApplicationId, DeploymentId, UserId, VariableName};
+use deply_core::{ApplicationId, DatabaseId, DeploymentId, UserId, VariableName};
+use sqlx::{Postgres, Transaction};
 
 use crate::{
     AuditEntry, AuditResult, Database, DatabaseError, EnvironmentEntry, audit::insert_audit,
@@ -40,8 +41,10 @@ impl Database {
                 .fetch_one(&self.pool)
                 .await?;
         let entries = sqlx::query_as(
-            "SELECT name, value, sealed_value, updated_at FROM environment_entries
-             WHERE application_id = $1 ORDER BY name",
+            "SELECT environment_entries.*, databases.name AS database_name
+             FROM environment_entries
+             LEFT JOIN databases ON databases.id = environment_entries.database_id
+             WHERE application_id = $1 ORDER BY environment_entries.name",
         )
         .bind(id)
         .fetch_all(&self.pool)
@@ -84,39 +87,12 @@ impl Database {
         user_id: UserId,
         ip: IpAddr,
     ) -> Result<(), DatabaseError> {
-        let (plain, sealed) = match value {
-            StoredValue::Plain(value) => (Some(value), None),
-            StoredValue::Sealed(value) => (None, Some(value)),
-        };
         let mut transaction = self.pool.begin().await?;
-        sqlx::query(
-            "UPDATE applications SET environment_revision = environment_revision + 1
-             WHERE id = $1 RETURNING id",
-        )
-        .bind(id)
-        .fetch_one(&mut *transaction)
-        .await?;
-        sqlx::query(
-            "INSERT INTO environment_entries (application_id, name, value, sealed_value)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (application_id, name) DO UPDATE
-             SET value = $3, sealed_value = $4, updated_at = now()",
-        )
-        .bind(id)
-        .bind(name)
-        .bind(plain)
-        .bind(sealed)
-        .execute(&mut *transaction)
-        .await?;
-        let entries: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM environment_entries WHERE application_id = $1",
-        )
-        .bind(id)
-        .fetch_one(&mut *transaction)
-        .await?;
-        if entries > MAX_ENTRIES {
-            return Err(DatabaseError::TooManyVariables);
+        change_revision(&mut transaction, id).await?;
+        if remove_entry(&mut transaction, id, name).await? == Removal::Managed {
+            return Err(DatabaseError::ManagedVariable);
         }
+        insert_entry(&mut transaction, id, name, value, None).await?;
         insert_audit(
             &mut *transaction,
             entry("environment.set", &format!("{id}/{name}"), user_id, ip),
@@ -134,22 +110,12 @@ impl Database {
         ip: IpAddr,
     ) -> Result<(), DatabaseError> {
         let mut transaction = self.pool.begin().await?;
-        let removed =
-            sqlx::query("DELETE FROM environment_entries WHERE application_id = $1 AND name = $2")
-                .bind(id)
-                .bind(name)
-                .execute(&mut *transaction)
-                .await?;
-        if removed.rows_affected() == 0 {
-            return Err(DatabaseError::NotFound);
+        change_revision(&mut transaction, id).await?;
+        match remove_entry(&mut transaction, id, name).await? {
+            Removal::Removed => {}
+            Removal::Managed => return Err(DatabaseError::ManagedVariable),
+            Removal::Missing => return Err(DatabaseError::NotFound),
         }
-        sqlx::query(
-            "UPDATE applications SET environment_revision = environment_revision + 1
-             WHERE id = $1",
-        )
-        .bind(id)
-        .execute(&mut *transaction)
-        .await?;
         insert_audit(
             &mut *transaction,
             entry("environment.remove", &format!("{id}/{name}"), user_id, ip),
@@ -158,6 +124,86 @@ impl Database {
         transaction.commit().await?;
         Ok(())
     }
+}
+
+#[derive(PartialEq, Eq)]
+enum Removal {
+    Removed,
+    Managed,
+    Missing,
+}
+
+async fn remove_entry(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: ApplicationId,
+    name: &VariableName,
+) -> Result<Removal, DatabaseError> {
+    let is_managed: Option<bool> = sqlx::query_scalar(
+        "SELECT database_id IS NOT NULL FROM environment_entries
+         WHERE application_id = $1 AND name = $2",
+    )
+    .bind(id)
+    .bind(name)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    match is_managed {
+        None => return Ok(Removal::Missing),
+        Some(true) => return Ok(Removal::Managed),
+        Some(false) => {}
+    }
+    sqlx::query("DELETE FROM environment_entries WHERE application_id = $1 AND name = $2")
+        .bind(id)
+        .bind(name)
+        .execute(&mut **transaction)
+        .await?;
+    Ok(Removal::Removed)
+}
+
+pub(crate) async fn insert_entry(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: ApplicationId,
+    name: &VariableName,
+    value: StoredValue<'_>,
+    database_id: Option<DatabaseId>,
+) -> Result<bool, DatabaseError> {
+    let (plain, sealed) = match value {
+        StoredValue::Plain(value) => (Some(value), None),
+        StoredValue::Sealed(value) => (None, Some(value)),
+    };
+    let inserted = sqlx::query(
+        "INSERT INTO environment_entries (application_id, name, value, sealed_value, database_id)
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(plain)
+    .bind(sealed)
+    .bind(database_id)
+    .execute(&mut **transaction)
+    .await?;
+    let entries: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM environment_entries WHERE application_id = $1")
+            .bind(id)
+            .fetch_one(&mut **transaction)
+            .await?;
+    if entries > MAX_ENTRIES {
+        return Err(DatabaseError::TooManyVariables);
+    }
+    Ok(inserted.rows_affected() == 1)
+}
+
+pub(crate) async fn change_revision(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: ApplicationId,
+) -> Result<(), DatabaseError> {
+    sqlx::query(
+        "UPDATE applications SET environment_revision = environment_revision + 1
+         WHERE id = $1 RETURNING id",
+    )
+    .bind(id)
+    .fetch_one(&mut **transaction)
+    .await?;
+    Ok(())
 }
 
 fn entry<'a>(

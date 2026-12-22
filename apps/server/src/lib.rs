@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use deply_api::{ApiState, router};
 use deply_auth::{generate_setup_code, hash_setup_code};
 use deply_database::Database;
-use deply_deployment::{DeploymentEngine, Events};
+use deply_deployment::{DeploymentEngine, Events, Vault};
 use deply_monitoring::{Monitor, ServerStatus};
 use deply_proxy::Proxy;
 use deply_runtime::{ContainerRuntime, DockerRuntime};
@@ -41,7 +41,10 @@ pub async fn serve(
         Arc::clone(&runtime),
         Proxy::new(runtime, config.proxy_port, config.public_access)?,
         events.clone(),
-        secret_key,
+        Vault {
+            secret_key,
+            backup_directory: config.backup_directory,
+        },
         config.resolver,
     ));
     engine.recover().await?;
@@ -63,6 +66,7 @@ pub async fn serve(
         result = server => result.context("the HTTP server stopped"),
         () = engine.run() => Ok(()),
         () = engine.watch_domains() => Ok(()),
+        () = engine.run_databases() => Ok(()),
         () = monitor.run() => Ok(()),
     }
 }

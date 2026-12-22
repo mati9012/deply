@@ -1,4 +1,6 @@
+mod backups;
 mod control;
+mod databases;
 mod domains;
 mod environment;
 mod events;
@@ -6,7 +8,7 @@ mod log;
 mod log_stream;
 mod routing;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use deply_core::{ApplicationId, DeploymentId, DeploymentStatus, Failure};
 use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError, LiveApplication};
@@ -21,6 +23,7 @@ use tokio::time::{Instant, sleep};
 use log::DeploymentLog;
 
 pub use control::{ApplicationAction, ControlError};
+pub use databases::DatabaseState;
 pub use domains::Resolver;
 use environment::Environment;
 pub use environment::EnvironmentError;
@@ -34,6 +37,11 @@ const HEALTH_DEADLINE: Duration = Duration::from_secs(60);
 const HEALTH_INTERVAL: Duration = Duration::from_secs(1);
 const DRAIN_PERIOD: Duration = Duration::from_secs(5);
 
+pub struct Vault {
+    pub secret_key: SecretKey,
+    pub backup_directory: PathBuf,
+}
+
 pub struct DeploymentEngine {
     database: Database,
     github: GitHub,
@@ -42,6 +50,7 @@ pub struct DeploymentEngine {
     events: Events,
     secret_key: SecretKey,
     resolver: Resolver,
+    backup_directory: PathBuf,
     candidate: Mutex<Option<Candidate>>,
 }
 
@@ -53,7 +62,7 @@ impl DeploymentEngine {
         runtime: Arc<dyn ContainerRuntime>,
         proxy: Proxy,
         events: Events,
-        secret_key: SecretKey,
+        vault: Vault,
         resolver: Resolver,
     ) -> Self {
         Self {
@@ -62,8 +71,9 @@ impl DeploymentEngine {
             runtime,
             proxy,
             events,
-            secret_key,
+            secret_key: vault.secret_key,
             resolver,
+            backup_directory: vault.backup_directory,
             candidate: Mutex::new(None),
         }
     }
@@ -75,6 +85,7 @@ impl DeploymentEngine {
         if requeued > 0 {
             tracing::warn!(requeued, "resuming interrupted deployments");
         }
+        self.recover_databases().await?;
         let live = self.database.list_live_applications().await?;
         let live_ids: Vec<DeploymentId> = live.iter().map(|live| live.deployment_id).collect();
         self.runtime.remove_leftovers(&live_ids).await?;

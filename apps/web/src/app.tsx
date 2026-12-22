@@ -13,6 +13,9 @@ import { ApplicationOverview } from "./screens/application-overview";
 import { ApplicationSettings } from "./screens/application-settings";
 import { Applications } from "./screens/applications";
 import { CreateApplication } from "./screens/create-application";
+import { CreateDatabase } from "./screens/create-database";
+import { DatabaseScreen } from "./screens/database";
+import { Databases } from "./screens/databases";
 import { DeploymentScreen } from "./screens/deployment";
 import { Deployments } from "./screens/deployments";
 import { Domains } from "./screens/domains";
@@ -75,6 +78,9 @@ export function App() {
           </Route>
           <Route path="deployments" element={<Deployments />} />
           <Route path="deployments/:id" element={<DeploymentScreen />} />
+          <Route path="databases" element={<Databases />} />
+          <Route path="databases/new" element={<CreateDatabase />} />
+          <Route path="databases/:id" element={<DatabaseScreen />} />
           <Route path="domains" element={<Domains />} />
           <Route path="*" element={<NotFound />} />
         </Route>

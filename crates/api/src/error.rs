@@ -27,6 +27,9 @@ pub enum ApiError {
     ActionUnavailable,
     TooManyVariables,
     DomainsUnavailable,
+    ManagedVariable,
+    DatabaseUrlTaken,
+    DatabaseBusy,
     BodyTooLarge,
     UnsupportedMediaType,
     TooManyAttempts,
@@ -95,6 +98,21 @@ impl ApiError {
                 "domains_unavailable",
                 "Set DEPLY_SERVER_ADDRESS to the public address of this server to use domains.",
             ),
+            Self::ManagedVariable => (
+                StatusCode::CONFLICT,
+                "managed_variable",
+                "This secret comes from a connected database. Disconnect the database to remove it.",
+            ),
+            Self::DatabaseUrlTaken => (
+                StatusCode::CONFLICT,
+                "database_url_taken",
+                "This application already has DATABASE_URL. Remove it first.",
+            ),
+            Self::DatabaseBusy => (
+                StatusCode::CONFLICT,
+                "database_busy",
+                "The database is being prepared or restored. Try again shortly.",
+            ),
             Self::BodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "body_too_large",
@@ -137,6 +155,9 @@ impl From<DatabaseError> for ApiError {
             DatabaseError::DeploymentInProgress => Self::DeploymentInProgress,
             DatabaseError::NotDeployed => Self::NotDeployed,
             DatabaseError::TooManyVariables => Self::TooManyVariables,
+            DatabaseError::ManagedVariable => Self::ManagedVariable,
+            DatabaseError::VariableTaken => Self::DatabaseUrlTaken,
+            DatabaseError::DatabaseBusy => Self::DatabaseBusy,
             DatabaseError::StaleDeployment => Self::ActionUnavailable,
             other => {
                 tracing::error!(error = ?other, "database error");

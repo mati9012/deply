@@ -1,6 +1,7 @@
 use deply_core::{
-    ApplicationId, BranchName, CommitSha, DeploymentId, DeploymentStatus, DomainId, DomainName,
-    HealthPath, ProjectId, RepositoryName, ResourceLimits, Slug, UserId, VariableName, Version,
+    ApplicationId, BackupId, BranchName, CommitSha, DatabaseId, DeploymentId, DeploymentStatus,
+    DomainId, DomainName, HealthPath, ProjectId, RepositoryName, ResourceLimits, Slug, UserId,
+    VariableName, Version,
 };
 use serde::Serialize;
 use sqlx::FromRow;
@@ -49,6 +50,8 @@ pub struct ApplicationRecord {
     pub live_deployment_id: Option<DeploymentId>,
     pub is_stopped: bool,
     pub domain: Option<DomainName>,
+    pub database_id: Option<DatabaseId>,
+    pub database_name: Option<Slug>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -129,6 +132,7 @@ pub struct EnvironmentEntry {
     pub name: VariableName,
     pub value: Option<String>,
     pub sealed_value: Option<Vec<u8>>,
+    pub database_name: Option<Slug>,
     pub updated_at: OffsetDateTime,
 }
 
@@ -148,4 +152,39 @@ pub struct DomainRecord {
     pub verified_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub certificate_expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct DatabaseRecord {
+    pub id: DatabaseId,
+    pub project_id: ProjectId,
+    pub project_name: Slug,
+    pub name: Slug,
+    pub restoring_backup_id: Option<BackupId>,
+    pub is_restore_failed: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub ready_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "TEXT", rename_all = "snake_case")]
+pub enum BackupKind {
+    Daily,
+    Manual,
+    BeforeRestore,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct BackupRecord {
+    pub id: BackupId,
+    pub database_id: DatabaseId,
+    pub kind: BackupKind,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub finished_at: Option<OffsetDateTime>,
+    pub size_bytes: Option<i64>,
 }

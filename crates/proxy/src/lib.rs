@@ -12,6 +12,7 @@ use deply_runtime::{ContainerRuntime, PublishedPort, RuntimeError, ServiceContai
 use reqwest::{Client, header::HOST, redirect::Policy};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
+use tokio::io::sink;
 
 pub use public::{CertificateAuthority, PublicAccess};
 
@@ -83,12 +84,16 @@ impl Proxy {
         }
         self.runtime
             .ensure_service(&ServiceContainer {
-                name: SERVICE_NAME,
+                name: SERVICE_NAME.to_owned(),
                 image: IMAGE,
                 command: ["caddy", "run", "--resume"].map(str::to_owned).to_vec(),
-                volumes: HashMap::from([("proxy-config", "/config"), ("proxy-data", "/data")]),
+                volumes: HashMap::from([
+                    ("proxy-config".to_owned(), "/config"),
+                    ("proxy-data".to_owned(), "/data"),
+                ]),
                 capabilities: vec!["NET_BIND_SERVICE".to_owned()],
                 ports,
+                ..Default::default()
             })
             .await
     }
@@ -105,7 +110,8 @@ impl Proxy {
             .execute(
                 SERVICE_NAME,
                 &["caddy", "reload", "--config", "-"],
-                config.as_bytes(),
+                &mut config.as_bytes(),
+                &mut sink(),
             )
             .await
     }

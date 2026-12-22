@@ -13,6 +13,8 @@ const ICONS = {
   overview: "M2.5 2.5h5v6h-5zM10.5 2.5h5v3h-5zM10.5 8.5h5v7h-5zM2.5 11.5h5v4h-5z",
   applications: "M9 2l6 3.5v7L9 16l-6-3.5v-7zM3 5.5L9 9l6-3.5M9 9v7",
   deployments: "M9 15V3M4.5 7.5L9 3l4.5 4.5",
+  databases:
+    "M3 4.5C3 3 5.7 2 9 2s6 1 6 2.5S12.3 7 9 7 3 6 3 4.5zM3 4.5v9C3 15 5.7 16 9 16s6-1 6-2.5v-9M3 9c0 1.5 2.7 2.5 6 2.5s6-1 6-2.5",
   domains:
     "M9 2a7 7 0 1 0 0 14A7 7 0 0 0 9 2zM2 9h14M9 2c2 2 3 4.300 3 7s-1 5-3 7c-2-2-3-4.300-3-7s1-5 3-7z",
 };
@@ -53,6 +55,9 @@ export function Layout({ session, onSignedOut }: { session: Session; onSignedOut
             </NavigationItem>
             <NavigationItem to="/deployments" icon={ICONS.deployments}>
               {messages.nav.deployments}
+            </NavigationItem>
+            <NavigationItem to="/databases" icon={ICONS.databases}>
+              {messages.nav.databases}
             </NavigationItem>
             <NavigationItem to="/domains" icon={ICONS.domains}>
               {messages.nav.domains}

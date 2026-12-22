@@ -88,6 +88,13 @@ validated_text!(
     "Enter a valid lowercase email address."
 );
 
+impl VariableName {
+    #[must_use]
+    pub fn database_url() -> Self {
+        Self("DATABASE_URL".to_owned())
+    }
+}
+
 fn is_slug(value: &str) -> bool {
     (1..=40).contains(&value.len())
         && value
@@ -200,6 +207,11 @@ pub struct ResourceLimits {
 }
 
 impl ResourceLimits {
+    pub const DATABASE: Self = Self {
+        memory_mb: 512,
+        cpu_millis: 1000,
+    };
+
     pub fn new(memory_mb: i32, cpu_millis: i32) -> Result<Self, InvalidValue> {
         if !(64..=65536).contains(&memory_mb) {
             return Err(InvalidValue("Memory must be between 64 and 65536 MB."));

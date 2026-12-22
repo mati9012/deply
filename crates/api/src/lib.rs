@@ -1,6 +1,7 @@
 mod applications;
 mod auth;
 mod cookie;
+mod databases;
 mod deployments;
 mod domains;
 mod environment;
@@ -124,6 +125,18 @@ pub fn router(state: ApiState) -> Router {
         .route("/domains", get(domains::list))
         .route("/domains/{id}", delete(domains::remove))
         .route("/domains/{id}/check", post(domains::check))
+        .route("/projects/{id}/databases", post(databases::create))
+        .route("/databases", get(databases::list))
+        .route("/databases/{id}", get(databases::find))
+        .route(
+            "/databases/{id}/apps/{application_id}",
+            put(databases::connect).delete(databases::disconnect),
+        )
+        .route("/databases/{id}/backups", post(databases::back_up))
+        .route(
+            "/databases/{id}/backups/{backup_id}/restore",
+            post(databases::restore),
+        )
         .route("/apps/{id}/deploy", post(deployments::create))
         .route("/apps/{id}/deployments", get(deployments::list))
         .route("/deployments", get(deployments::recent))

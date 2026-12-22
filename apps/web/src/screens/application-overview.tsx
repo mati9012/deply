@@ -80,6 +80,17 @@ function Traffic({ application, deployments }: ApplicationContext) {
             </>
           )}
         </div>
+        {application.database_id && (
+          <>
+            <div aria-hidden="true" className="traffic-line" data-active={isServing} />
+            <div>
+              <Link to={`/databases/${application.database_id}`} className="traffic-name">
+                {application.database_name}
+              </Link>
+              <span className="small muted">{texts.privateDatabase}</span>
+            </div>
+          </>
+        )}
       </div>
       {latest && latest.finished_at === null && (
         <TrafficNote deployment={latest} link={texts.seeProgress}>

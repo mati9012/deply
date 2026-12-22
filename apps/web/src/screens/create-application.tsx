@@ -11,6 +11,7 @@ import {
   saveVariable,
 } from "../api";
 import { DomainInput, toHostname } from "../components/domain-input";
+import { SLUG_PATTERN, useProjectChoice } from "../components/project-choice";
 import {
   DEFAULT_SETTINGS,
   FormSection,
@@ -22,9 +23,6 @@ import { VariableInputs } from "../components/variable-inputs";
 import { useMessages } from "../language";
 import { useAction, useResource } from "../live";
 import { useDomains } from "./domains";
-
-const NEW_PROJECT = "";
-const SLUG_PATTERN = "[a-z0-9]([a-z0-9\\-]{0,38}[a-z0-9])?";
 
 export function CreateApplication() {
   const { data: projects, error, reload } = useResource<Project[]>("/projects");
@@ -44,27 +42,20 @@ function CreateApplicationForm({
   const messages = useMessages();
   const { form } = messages;
   const navigate = useNavigate();
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? NEW_PROJECT);
-  const [projectName, setProjectName] = useState("");
   const [name, setName] = useState("");
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [variables, setVariables] = useState<VariableDraft[]>([]);
   const [domain, setDomain] = useState("");
   const { data: domains } = useDomains();
   const [created, setCreated] = useState<Application>();
+  const project = useProjectChoice({ projects, reload, isDisabled: created !== undefined });
   const { isBusy, error, run } = useAction();
 
   const save = async (): Promise<Application> => {
     if (created) {
       return put<Application>(`/apps/${created.id}`, settings);
     }
-    let target = projectId;
-    if (target === NEW_PROJECT) {
-      target = (await post<Project>("/projects", { name: projectName })).id;
-      setProjectId(target);
-      reload();
-    }
-    const application = await post<Application>(`/projects/${target}/apps`, {
+    const application = await post<Application>(`/projects/${await project.save()}/apps`, {
       name,
       ...settings,
     });
@@ -91,46 +82,14 @@ function CreateApplicationForm({
     });
   };
 
-  const knownProject = projects.find(({ id }) => id === projectId)?.name ?? projectName;
-  const hostname = `${name || "app"}.${knownProject || "project"}.localhost`;
+  const hostname = `${name || "app"}.${project.name || "project"}.localhost`;
   return (
     <>
       <h1>{form.title}</h1>
       <form className="form-layout" onSubmit={submit}>
         <div className="form-main">
           <FormSection title={form.project} hint={form.projectHint}>
-            <div className="field-row">
-              {projects.length > 0 && (
-                <Field label={form.project}>
-                  <select
-                    name="project"
-                    disabled={created !== undefined}
-                    value={projectId}
-                    onChange={(event) => setProjectId(event.target.value)}
-                  >
-                    {projects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                    <option value={NEW_PROJECT}>{form.newProject}</option>
-                  </select>
-                </Field>
-              )}
-              {projectId === NEW_PROJECT && (
-                <Field label={form.projectName} hint={form.slugHint}>
-                  <input
-                    required
-                    name="project_name"
-                    pattern={SLUG_PATTERN}
-                    title={form.slugHint}
-                    autoComplete="off"
-                    value={projectName}
-                    onChange={(event) => setProjectName(event.target.value.trim())}
-                  />
-                </Field>
-              )}
-            </div>
+            {project.fields}
             <Field label={form.name} hint={form.slugHint}>
               <input
                 required

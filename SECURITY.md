@@ -8,7 +8,7 @@ Use **Report a vulnerability** in the Security tab of this repository. Do not op
 
 ## Threat model
 
-Deply assumes that API clients, repositories, Dockerfiles, built images and running applications may be hostile. It trusts the server administrator, PostgreSQL, the Docker daemon and the pinned Caddy and BuildKit images.
+Deply assumes that API clients, repositories, Dockerfiles, built images and running applications may be hostile. It trusts the server administrator, PostgreSQL, the Docker daemon and the pinned Caddy, PostgreSQL and BuildKit images.
 
 ## Safeguards
 
@@ -22,6 +22,8 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, 2 CPUs, 1024 processes and 15 minutes |
 | Hostile image replacing another | Images run by content ID, and Deply's own images are pinned to digests |
 | Stolen database copy | Application secrets are encrypted with a key kept in a separate file with mode 600. The API never returns them. |
+| Access to databases | No published ports, a separate network per application, random 256-bit passwords, and a role without superuser rights. Connections are limited to one project. |
+| Stolen or changed backup | Backups are encrypted and authenticated with the same key, in files with mode 600. A changed file is rejected before any data is touched. |
 | Domain abuse | A certificate is requested only after DNS points to this server. Unknown host names get 404, and local routes are not served publicly. |
 | Compromised application | A private network per application, no published ports, all capabilities dropped except `CHOWN`, `SETGID` and `SETUID`, `no-new-privileges`, and memory, CPU and process limits |
 | Traffic hijacking | The Caddy admin API listens only inside the Caddy container |
@@ -38,4 +40,6 @@ The end-to-end tests check most of these by trying to break them.
 - Every local user of the server can listen on ports from 80 up, because rootless Docker needs it.
 - Build disk usage has no quota and old images are not removed yet.
 - The attempt limit is kept in memory and counts by network address. Behind a reverse proxy, all clients would share one address.
-- Docker's default address pools allow about 30 application networks per server.
+- Backups are stored on the same server as the data, so they do not help when the whole server is lost.
+- Database storage has no quota.
+- Docker's default address pools allow about 30 networks per server. Each application and each database uses one.

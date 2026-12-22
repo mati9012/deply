@@ -113,14 +113,18 @@ function VariableGroup({
       </div>
       {isAdding && <NewVariable {...group} onClose={() => setAdding(false)} />}
       {variables.length === 0 && !isAdding && <p className="muted">{texts.empty}</p>}
-      {variables.map((variable) => (
-        <SavedVariable
-          key={variable.name}
-          applicationId={applicationId}
-          variable={variable}
-          reload={reload}
-        />
-      ))}
+      {variables.map((variable) =>
+        variable.database_name ? (
+          <ManagedVariable key={variable.name} name={variable.name} source={variable.database_name} />
+        ) : (
+          <SavedVariable
+            key={variable.name}
+            applicationId={applicationId}
+            variable={variable}
+            reload={reload}
+          />
+        ),
+      )}
     </section>
   );
 }
@@ -162,6 +166,17 @@ function NewVariable({
       )}
       {error && <ErrorNotice error={error} />}
     </form>
+  );
+}
+
+function ManagedVariable({ name, source }: { name: string; source: string }) {
+  const { environment: texts } = useMessages();
+  return (
+    <div className="variable card">
+      <span className="mono variable-name">{name}</span>
+      <span className="muted">{texts.setBy(source)}</span>
+      <span className="muted">{texts.managed}</span>
+    </div>
   );
 }
 

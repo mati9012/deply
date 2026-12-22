@@ -65,6 +65,16 @@ Nowa domena czeka, aż wszystkie adresy w jej DNS będą adresem tego serwera. D
 
 Adresy lokalne i trasy health checków działają na osobnym porcie loopback i nie są dostępne przez porty 80 i 443. Panel zostaje na adresie loopback; otwórz go przez tunel SSH.
 
+## Bazy danych
+
+Każda baza to osobny kontener PostgreSQL 17 z własnym wolumenem, ograniczony do 512 MB pamięci i jednego rdzenia. Nie ma opublikowanego portu. Połączenie aplikacji dołącza bazę do prywatnej sieci tej aplikacji i dodaje zaszyfrowany `DATABASE_URL`; rozłączenie usuwa jedno i drugie. Połączyć można tylko aplikacje z tego samego projektu, każdą z jedną bazą.
+
+Aplikacje używają roli `app`, która jest właścicielem bazy `app`, ale nie jest superużytkownikiem. Superużytkownik nie ma hasła i działa tylko wewnątrz kontenera. Deply nigdy nie wykonuje poleceń administracyjnych wewnątrz bazy aplikacji.
+
+Jeden proces roboczy przygotowuje bazy, tworzy kopie i je przywraca. Jego zadania to wiersze w PostgreSQL, więc po restarcie są kontynuowane. Kopia to skompresowany `pg_dump`, szyfrowany podczas zapisu w blokach związanych z kopią i pozycją, więc zmieniony, skrócony lub przestawiony plik się nie otworzy. Kopie powstają codziennie o 03:00 UTC, a zostaje 7 ostatnich każdego rodzaju (codzienne, ręczne, przed przywróceniem). Pominięta kopia powstaje po starcie, a nieudana jest powtarzana co godzinę.
+
+Przywracanie najpierw sprawdza cały plik i wczytuje go do nowej bazy obok obecnej. Potem Deply rozłącza aplikacje, tworzy kopię obecnych danych i zamienia obie bazy w jednej transakcji. Jeśli wcześniej coś się nie uda, obecne dane zostają na miejscu.
+
 ## Zdarzenia na żywo
 
 `/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
@@ -95,6 +105,8 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Metryki | Ostatnia godzina w pamięci | Bez ciągłych zapisów do bazy |
 | Klucz sekretów | Osobny plik dostępny tylko dla Deply | Skradziona kopia bazy jest bez niego bezużyteczna |
 | Porty 80 i 443 | `ip_unprivileged_port_start=80` ustawiane przez skrypt | Działa z rootless Dockerem bez reguł firewalla |
+| Kopie baz | Na serwerze, zaszyfrowane kluczem sekretów | Nie potrzeba innej usługi. Nie chronią przed utratą serwera; kopie poza nim dojdą później |
+| Przywracanie kopii | Zawsze najpierw kopia obecnego stanu | Zły wybór można cofnąć |
 | Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |
 | Zmiany | Pull requesty do chronionego `main` | Nic nie wchodzi bez zielonego CI |
 

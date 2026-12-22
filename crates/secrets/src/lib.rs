@@ -12,6 +12,7 @@ use chacha20poly1305::{
 
 const KEY_BYTES: usize = 32;
 const NONCE_BYTES: usize = 24;
+const PASSWORD_BYTES: usize = 32;
 const OWNER_ONLY_FILE: u32 = 0o600;
 const OWNER_ONLY_DIRECTORY: u32 = 0o700;
 const ACCESS_FOR_OTHERS: u32 = 0o077;
@@ -94,6 +95,12 @@ impl SecretKey {
             XChaCha20Poly1305::new_from_slice(bytes).map_err(|_| SecretKeyError::DamagedFile)?;
         Ok(Self { cipher })
     }
+}
+
+pub fn generate_password() -> Result<String, SealingFailed> {
+    let mut bytes = [0; PASSWORD_BYTES];
+    getrandom::fill(&mut bytes).map_err(|_| SealingFailed)?;
+    Ok(hex::encode(bytes))
 }
 
 fn payload<'a>(context: &'a str, message: &'a [u8]) -> Payload<'a, 'a> {

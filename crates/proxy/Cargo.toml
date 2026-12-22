@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 deply-core.workspace = true
 deply-runtime.workspace = true
+tokio.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

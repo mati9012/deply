@@ -3,6 +3,7 @@ import type { Language } from "./language";
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const BYTES_PER_KILOBYTE = 1024;
 const BYTES_PER_MEGABYTE = 1024 ** 2;
 const BYTES_PER_GIGABYTE = 1024 ** 3;
 
@@ -49,6 +50,9 @@ export function formatDuration(seconds: number): string {
 
 export function formatMemory(bytes: number): string {
   const megabytes = bytes / BYTES_PER_MEGABYTE;
+  if (megabytes < 0.1) {
+    return `${Math.ceil(bytes / BYTES_PER_KILOBYTE)} KB`;
+  }
   return megabytes < 1024
     ? `${megabytes < 10 ? megabytes.toFixed(1) : Math.round(megabytes)} MB`
     : `${(bytes / BYTES_PER_GIGABYTE).toFixed(1)} GB`;

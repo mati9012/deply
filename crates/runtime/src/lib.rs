@@ -5,11 +5,14 @@ mod secrets;
 use std::{collections::HashMap, net::IpAddr, path::PathBuf};
 
 use async_trait::async_trait;
-use deply_core::{ApplicationId, CommitSha, DeploymentId, Failure, ResourceLimits};
+use deply_core::{ApplicationId, CommitSha, DatabaseId, DeploymentId, Failure, ResourceLimits};
 use futures_util::stream::BoxStream;
 use serde::Serialize;
 use time::OffsetDateTime;
-use tokio::sync::mpsc;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::mpsc,
+};
 
 pub use docker::DockerRuntime;
 
@@ -71,13 +74,23 @@ pub struct ApplicationLogLine {
 
 pub type LogStream = BoxStream<'static, Result<ApplicationLogLine, RuntimeError>>;
 
+#[derive(Default)]
 pub struct ServiceContainer {
-    pub name: &'static str,
+    pub name: String,
     pub image: &'static str,
     pub command: Vec<String>,
-    pub volumes: HashMap<&'static str, &'static str>,
+    pub environment: Vec<String>,
+    pub user: Option<&'static str>,
+    pub limits: Option<ResourceLimits>,
+    pub volumes: HashMap<String, &'static str>,
+    pub temporary_directories: Vec<&'static str>,
     pub capabilities: Vec<String>,
     pub ports: Vec<PublishedPort>,
+}
+
+#[must_use]
+pub fn database_service(id: DatabaseId) -> String {
+    format!("db-{id}")
 }
 
 pub struct PublishedPort {
@@ -132,16 +145,25 @@ pub trait ContainerRuntime: Send + Sync {
     async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError>;
     async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError>;
+    async fn service_status(&self, service: &str) -> Result<ContainerStatus, RuntimeError>;
+    async fn service_usage(&self, service: &str) -> Result<Option<ContainerUsage>, RuntimeError>;
     async fn connect_service(
         &self,
-        service: &'static str,
+        service: &str,
+        application_id: ApplicationId,
+    ) -> Result<(), RuntimeError>;
+    async fn disconnect_service(
+        &self,
+        service: &str,
         application_id: ApplicationId,
     ) -> Result<(), RuntimeError>;
     async fn execute(
         &self,
-        service: &'static str,
+        service: &str,
         command: &[&str],
-        input: &[u8],
+        input: &mut (dyn AsyncRead + Send + Unpin),
+        output: &mut (dyn AsyncWrite + Send + Unpin),
     ) -> Result<(), RuntimeError>;
+    fn service_host(&self, service: &str) -> String;
     fn application_host(&self, id: DeploymentId) -> String;
 }

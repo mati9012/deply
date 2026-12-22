@@ -1,20 +1,31 @@
 import { Link } from "react-router";
-import type { ApplicationSummary } from "../api";
+import type { ApplicationSummary, DatabaseSummary } from "../api";
 import { formatMemory, formatMoment, formatPercent } from "../format";
 import { useLanguage } from "../language";
-import { ApplicationState, DeploymentResult } from "./ui";
+import { ApplicationState, DatabaseState, DeploymentResult } from "./ui";
 
-export function ApplicationTables({ applications }: { applications: ApplicationSummary[] }) {
-  const projects = Map.groupBy(applications, (application) => application.project_name);
-  return [...projects].map(([project, members]) => (
-    <section key={project} className="stack">
-      <h2>{project}</h2>
-      <ApplicationTable applications={members} />
-    </section>
-  ));
+interface Members {
+  applications: ApplicationSummary[];
+  databases?: DatabaseSummary[];
 }
 
-function ApplicationTable({ applications }: { applications: ApplicationSummary[] }) {
+export function ApplicationTables({ applications, databases = [] }: Members) {
+  const names = [...applications, ...databases].map(({ project_name }) => project_name);
+  return [...new Set(names)].sort().map((project) => {
+    const isMember = (member: { project_name: string }) => member.project_name === project;
+    return (
+      <section key={project} className="stack">
+        <h2>{project}</h2>
+        <ProjectTable
+          applications={applications.filter(isMember)}
+          databases={databases.filter(isMember)}
+        />
+      </section>
+    );
+  });
+}
+
+function ProjectTable({ applications, databases }: Required<Members>) {
   const { messages } = useLanguage();
   const { columns } = messages;
   return (
@@ -37,6 +48,9 @@ function ApplicationTable({ applications }: { applications: ApplicationSummary[]
         <tbody>
           {applications.map((application) => (
             <ApplicationRow key={application.id} application={application} />
+          ))}
+          {databases.map((database) => (
+            <DatabaseRow key={database.id} database={database} />
           ))}
         </tbody>
       </table>
@@ -64,6 +78,27 @@ function ApplicationRow({ application }: { application: ApplicationSummary }) {
       <td>
         <LatestDeployment application={application} />
       </td>
+    </tr>
+  );
+}
+
+function DatabaseRow({ database }: { database: DatabaseSummary }) {
+  const usage = database.state === "running" ? database.usage : null;
+  return (
+    <tr>
+      <th scope="row">
+        <Link to={`/databases/${database.id}`} className="row-link">
+          {database.name}
+        </Link>
+        <div className="small muted">PostgreSQL</div>
+      </th>
+      <td>
+        <DatabaseState state={database.state} />
+      </td>
+      <td>17</td>
+      <td className="numeric">{usage && formatPercent(usage.cpu_percent)}</td>
+      <td className="numeric">{usage && formatMemory(usage.memory_bytes)}</td>
+      <td />
     </tr>
   );
 }

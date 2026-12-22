@@ -18,7 +18,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const POSTGRES_IMAGE: &str =
+pub const POSTGRES_IMAGE: &str =
     "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325";
 const GIT_IMAGE: &str = "deply-e2e-git-server";
 const GIT_HOST: &str = "git-server.test";
@@ -135,6 +135,7 @@ impl Stack {
             public_access: self.public_access.clone(),
             resolver: self.resolver.clone(),
             secret_key_file: self.secret_key_file(),
+            backup_directory: self.backup_directory(),
             database: format!(
                 "postgres://postgres:e2e@127.0.0.1:{}/postgres",
                 self.postgres_port
@@ -155,6 +156,10 @@ impl Stack {
 
     pub fn secret_key_file(&self) -> PathBuf {
         std::env::temp_dir().join(&self.instance).join("secret.key")
+    }
+
+    pub fn backup_directory(&self) -> PathBuf {
+        std::env::temp_dir().join(&self.instance).join("backups")
     }
 
     pub async fn start_server(&mut self) -> Result<()> {

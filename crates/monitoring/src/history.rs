@@ -1,9 +1,9 @@
 use std::{collections::VecDeque, time::Instant};
 
-use deply_core::DeploymentId;
 use deply_runtime::ContainerUsage;
 use serde::Serialize;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 const SAMPLES_PER_HOUR: usize = 360;
 const MILLIS_PER_CORE: f64 = 1000.0;
@@ -17,7 +17,7 @@ pub struct Sample {
 }
 
 struct Reading {
-    deployment_id: DeploymentId,
+    container_id: Uuid,
     cpu_nanoseconds: u64,
     taken_at: Instant,
 }
@@ -35,18 +35,18 @@ impl History {
 
     pub fn record(
         &mut self,
-        deployment_id: DeploymentId,
+        container_id: Uuid,
         usage: ContainerUsage,
         cpu_millis: i32,
         now: Instant,
     ) {
         let previous = self.previous.replace(Reading {
-            deployment_id,
+            container_id,
             cpu_nanoseconds: usage.cpu_nanoseconds,
             taken_at: now,
         });
         let Some(previous) = previous.filter(|previous| {
-            previous.deployment_id == deployment_id
+            previous.container_id == container_id
                 && previous.cpu_nanoseconds <= usage.cpu_nanoseconds
         }) else {
             return;
@@ -73,9 +73,9 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::{History, SAMPLES_PER_HOUR};
-    use deply_core::DeploymentId;
     use deply_runtime::ContainerUsage;
     use std::time::{Duration, Instant};
+    use uuid::Uuid;
 
     fn usage(cpu_seconds: u64) -> ContainerUsage {
         ContainerUsage {
@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn reports_cpu_as_a_share_of_the_limit() {
         let mut history = History::default();
-        let id = DeploymentId::generate();
+        let id = Uuid::new_v4();
         let start = Instant::now();
         history.record(id, usage(10), 500, start);
         assert!(history.samples().is_empty());
@@ -99,11 +99,11 @@ mod tests {
     fn ignores_the_gap_between_versions_and_restarts() {
         let mut history = History::default();
         let start = Instant::now();
-        let id = DeploymentId::generate();
+        let id = Uuid::new_v4();
         history.record(id, usage(10), 1000, start);
         history.record(id, usage(1), 1000, start + Duration::from_secs(10));
         history.record(
-            DeploymentId::generate(),
+            Uuid::new_v4(),
             usage(5),
             1000,
             start + Duration::from_secs(20),
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn keeps_one_hour() {
         let mut history = History::default();
-        let id = DeploymentId::generate();
+        let id = Uuid::new_v4();
         let start = Instant::now();
         for step in 0..=(SAMPLES_PER_HOUR as u64 + 50) {
             history.record(

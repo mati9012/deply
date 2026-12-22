@@ -65,6 +65,16 @@ A new domain waits until every address in its DNS is the address of this server.
 
 Local addresses and health check routes are served on a separate loopback port and cannot be reached through ports 80 and 443. The panel stays on a loopback address; open it through an SSH tunnel.
 
+## Databases
+
+Each database is a separate PostgreSQL 17 container with its own volume, limited to 512 MB of memory and one core. It has no published port. Connecting an application joins the database to the private network of that application and adds an encrypted `DATABASE_URL`; disconnecting removes both. Only applications of the same project can connect, each to one database.
+
+Applications use the role `app`, which owns the database `app` but is not a superuser. The superuser has no password and works only inside the container. Deply never runs administrative commands inside the database of an application.
+
+One worker prepares databases, makes backups and restores them. Its tasks are rows in PostgreSQL, so they continue after a restart. A backup is a compressed `pg_dump`, encrypted while it is written in blocks bound to the backup and their position, so a changed, shortened or reordered file does not open. Backups run every day at 03:00 UTC, and the last 7 of each kind (daily, manual, before a restore) are kept. A missed backup is made after the start, and a failed one is repeated every hour.
+
+Restoring first checks the whole file and loads it into a new database next to the current one. Then Deply disconnects the applications, backs up the current data and swaps the two databases in one transaction. If anything fails earlier, the current data stays in place.
+
 ## Live events
 
 `/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
@@ -95,6 +105,8 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Metrics | Last hour in memory | No constant writes to the database |
 | Secret key | A separate file readable only by Deply | A stolen database copy is useless without it |
 | Ports 80 and 443 | `ip_unprivileged_port_start=80` set by the setup script | Works with rootless Docker without firewall rules |
+| Database backups | On the server, encrypted with the secret key | No other service needed. They do not protect against losing the server; copies outside it come later |
+| Restoring a backup | The current state is always backed up first | A wrong choice can be undone |
 | License | AGPL-3.0-only | Hosted modifications stay open |
 | Changes | Pull requests to a protected `main` | Nothing lands without green CI |
 

@@ -37,6 +37,8 @@ export interface Application extends Settings {
   hostname: string;
   url: string;
   domain: string | null;
+  database_id: string | null;
+  database_name: string | null;
   live_deployment_id: string | null;
   is_stopped: boolean;
 }
@@ -88,6 +90,7 @@ export interface Variable {
   name: string;
   is_secret: boolean;
   value: string | null;
+  database_name: string | null;
   updated_at: string;
 }
 
@@ -118,6 +121,32 @@ export interface Domain {
 export interface DomainList {
   server_address: string | null;
   domains: Domain[];
+}
+
+export interface DatabaseSummary {
+  id: string;
+  project_id: string;
+  project_name: string;
+  name: string;
+  state: "preparing" | "running" | "restoring" | "unavailable";
+  usage: Sample | null;
+  is_restore_failed: boolean;
+  created_at: string;
+}
+
+export interface Backup {
+  id: string;
+  kind: "daily" | "manual" | "before_restore";
+  created_at: string;
+  finished_at: string | null;
+  size_bytes: number | null;
+}
+
+export interface Database extends DatabaseSummary {
+  size_bytes: number | null;
+  free_bytes: number;
+  applications: { id: string; name: string; is_connected: boolean }[];
+  backups: Backup[];
 }
 
 export interface Stage {

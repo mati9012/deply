@@ -7,12 +7,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use deply_core::{ApplicationId, DeploymentId};
-use deply_database::{ApplicationRecord, Database, DatabaseError, LiveApplication};
-use deply_runtime::{ContainerRuntime, ContainerState, ContainerUsage, RuntimeError};
+use deply_core::ResourceLimits;
+use deply_database::{ApplicationRecord, Database, DatabaseError};
+use deply_runtime::{
+    ContainerRuntime, ContainerState, ContainerUsage, RuntimeError, database_service,
+};
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use tokio::time::interval;
+use uuid::Uuid;
 
 use history::History;
 pub use history::Sample;
@@ -49,7 +52,7 @@ pub struct Monitor {
     database: Database,
     runtime: Arc<dyn ContainerRuntime>,
     server: ServerStatus,
-    histories: Mutex<HashMap<ApplicationId, History>>,
+    histories: Mutex<HashMap<Uuid, History>>,
 }
 
 impl Monitor {
@@ -82,7 +85,7 @@ impl Monitor {
         self.server.current()
     }
 
-    pub fn samples(&self, id: ApplicationId) -> Vec<Sample> {
+    pub fn samples(&self, id: Uuid) -> Vec<Sample> {
         self.with_histories(|histories| {
             histories.get(&id).map(History::samples).unwrap_or_default()
         })
@@ -113,41 +116,58 @@ impl Monitor {
     }
 
     async fn sample(&self) -> Result<(), DatabaseError> {
-        let live = self.database.list_live_applications().await?;
+        let applications = self.database.list_live_applications().await?;
+        let databases = self.database.list_databases().await?;
         self.with_histories(|histories| {
-            histories.retain(|id, _| live.iter().any(|live| live.application.id == *id));
+            histories.retain(|id, _| {
+                applications.iter().any(|live| live.application.id.0 == *id)
+                    || databases.iter().any(|database| database.id.0 == *id)
+            });
         });
-        stream::iter(live)
-            .for_each_concurrent(CONCURRENT_SAMPLES, |live| self.measure(live))
+        stream::iter(applications)
+            .for_each_concurrent(CONCURRENT_SAMPLES, |live| async move {
+                let usage = self.runtime.application_usage(live.deployment_id).await;
+                let application = &live.application;
+                self.record(
+                    application.id.0,
+                    live.deployment_id.0,
+                    application.cpu_millis,
+                    usage,
+                );
+            })
+            .await;
+        stream::iter(databases)
+            .for_each_concurrent(CONCURRENT_SAMPLES, |database| async move {
+                let id = database.id;
+                let usage = self.runtime.service_usage(&database_service(id)).await;
+                self.record(id.0, id.0, ResourceLimits::DATABASE.cpu_millis, usage);
+            })
             .await;
         Ok(())
     }
 
-    async fn measure(&self, live: LiveApplication) {
-        match self.runtime.application_usage(live.deployment_id).await {
-            Ok(Some(usage)) => self.record(&live.application, live.deployment_id, usage),
+    fn record(
+        &self,
+        id: Uuid,
+        container_id: Uuid,
+        cpu_millis: i32,
+        usage: Result<Option<ContainerUsage>, RuntimeError>,
+    ) {
+        match usage {
+            Ok(Some(usage)) => self.with_histories(|histories| {
+                histories.entry(id).or_default().record(
+                    container_id,
+                    usage,
+                    cpu_millis,
+                    Instant::now(),
+                );
+            }),
             Ok(None) => {}
-            Err(error) => {
-                tracing::debug!(application = %live.application.id, ?error, "not measured");
-            }
+            Err(error) => tracing::debug!(%id, ?error, "not measured"),
         }
     }
 
-    fn record(&self, application: &ApplicationRecord, id: DeploymentId, usage: ContainerUsage) {
-        self.with_histories(|histories| {
-            histories.entry(application.id).or_default().record(
-                id,
-                usage,
-                application.cpu_millis,
-                Instant::now(),
-            );
-        });
-    }
-
-    fn with_histories<T>(
-        &self,
-        action: impl FnOnce(&mut HashMap<ApplicationId, History>) -> T,
-    ) -> T {
+    fn with_histories<T>(&self, action: impl FnOnce(&mut HashMap<Uuid, History>) -> T) -> T {
         action(
             &mut self
                 .histories

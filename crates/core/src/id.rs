@@ -27,6 +27,8 @@ macro_rules! identifiers {
 
 identifiers!(
     ApplicationId,
+    BackupId,
+    DatabaseId,
     DeploymentId,
     DomainId,
     JobId,

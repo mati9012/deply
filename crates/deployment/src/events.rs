@@ -1,4 +1,4 @@
-use deply_core::{ApplicationId, DeploymentId};
+use deply_core::{ApplicationId, DatabaseId, DeploymentId};
 use deply_database::DeploymentLogRecord;
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -10,6 +10,8 @@ const PENDING_EVENTS: usize = 1024;
 pub enum Event {
     #[serde(rename = "application.changed")]
     ApplicationChanged { application_id: ApplicationId },
+    #[serde(rename = "database.changed")]
+    DatabaseChanged { database_id: DatabaseId },
     #[serde(rename = "deployment.changed")]
     DeploymentChanged {
         application_id: ApplicationId,

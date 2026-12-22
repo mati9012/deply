@@ -140,7 +140,7 @@ pub async fn summarize(
             .zip(statuses)
             .map(|(application, status)| ApplicationSummary {
                 status,
-                usage: state.monitor.samples(application.id).pop(),
+                usage: state.monitor.samples(application.id.0).pop(),
                 latest_deployment: latest.remove(&application.id),
                 live_version: live_versions.remove(&application.id),
                 application: ApplicationResponse::new(application, &state),
@@ -214,7 +214,7 @@ pub async fn metrics(
     PathId(id): PathId<ApplicationId>,
 ) -> Result<Json<Vec<Sample>>, ApiError> {
     state.database.find_application(id).await?;
-    Ok(Json(state.monitor.samples(id)))
+    Ok(Json(state.monitor.samples(id.0)))
 }
 
 pub async fn start(

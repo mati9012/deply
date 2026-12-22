@@ -1,5 +1,5 @@
 import { type ReactElement, cloneElement, useId } from "react";
-import type { ApiError, ApplicationStatus, DeploymentStatus } from "../api";
+import type { ApiError, ApplicationStatus, DatabaseSummary, DeploymentStatus } from "../api";
 import { useMessages } from "../language";
 
 export function Logo({ size }: { size: number }) {
@@ -82,6 +82,23 @@ export function ApplicationState({ state }: { state: ApplicationStatus["state"] 
     <span className={`state tone-${STATE_TONES[state]}`}>
       <span aria-hidden="true" className="dot" />
       {messages.state[state]}
+    </span>
+  );
+}
+
+const DATABASE_TONES = {
+  preparing: "accent",
+  running: "good",
+  restoring: "accent",
+  unavailable: "bad",
+} as const;
+
+export function DatabaseState({ state }: { state: DatabaseSummary["state"] }) {
+  const { databases } = useMessages();
+  return (
+    <span className={`state tone-${DATABASE_TONES[state]}`}>
+      <span aria-hidden="true" className="dot" />
+      {databases.state[state]}
     </span>
   );
 }

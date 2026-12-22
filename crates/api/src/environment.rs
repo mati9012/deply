@@ -5,7 +5,7 @@ use axum::{
     extract::{ConnectInfo, State},
     http::StatusCode,
 };
-use deply_core::{ApplicationId, VariableName, VariableValue};
+use deply_core::{ApplicationId, Slug, VariableName, VariableValue};
 use deply_database::{EnvironmentEntry, SessionRecord, StoredValue};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -28,6 +28,7 @@ pub struct VariableResponse {
     name: VariableName,
     is_secret: bool,
     value: Option<String>,
+    database_name: Option<Slug>,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
 }
@@ -38,6 +39,7 @@ impl From<EnvironmentEntry> for VariableResponse {
             name: entry.name,
             is_secret: entry.sealed_value.is_some(),
             value: entry.value,
+            database_name: entry.database_name,
             updated_at: entry.updated_at,
         }
     }
