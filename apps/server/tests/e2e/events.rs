@@ -4,7 +4,10 @@ use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{
+    net::TcpStream,
+    time::{Instant, timeout_at},
+};
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
     tungstenite::{Error, Message, client::IntoClientRequest},
@@ -33,8 +36,9 @@ pub async fn open(
 }
 
 pub async fn next_event(socket: &mut Socket) -> Result<Option<Value>> {
+    let deadline = Instant::now() + EVENT_DEADLINE;
     loop {
-        match timeout(EVENT_DEADLINE, socket.next()).await? {
+        match timeout_at(deadline, socket.next()).await? {
             Some(Ok(Message::Text(text))) => return Ok(Some(serde_json::from_str(&text)?)),
             Some(Ok(Message::Ping(_))) => {}
             Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(None),
@@ -80,6 +84,8 @@ async fn only_the_signed_in_panel_receives_live_events() -> Result<()> {
         let event = next_event(&mut socket).await?.context("events ended")?;
         assert_eq!(event["deployment_id"], id.as_str());
         has_change |= event["type"] == "deployment.changed";
+        let status = owner.get(&format!("/api/v1/deployments/{id}")).await?;
+        assert_ne!(status["status"], "failed", "{status}");
         if event["line"]["message"] == "Deployment is live." {
             break;
         }

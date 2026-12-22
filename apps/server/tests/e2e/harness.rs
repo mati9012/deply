@@ -515,7 +515,7 @@ pub fn session_cookie(response: &Response) -> Result<String> {
 
 pub fn website(version: &str) -> String {
     format!(
-        "FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        "FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 RUN mkdir /www && echo ok > /www/health && echo {version} > /www/index.html
 CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]
 "
