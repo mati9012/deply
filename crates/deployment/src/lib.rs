@@ -1,21 +1,23 @@
 mod control;
+mod environment;
 mod events;
 mod log;
 
 use std::{sync::Arc, time::Duration};
 
-use deply_core::{DeploymentId, DeploymentStatus, Failure};
+use deply_core::{ApplicationId, DeploymentId, DeploymentStatus, Failure};
 use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError, LiveApplication};
 use deply_git::GitHub;
 use deply_proxy::{Proxy, Route, candidate_hostname};
-use deply_runtime::{
-    ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState, RuntimeError,
-};
+use deply_runtime::{ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState};
+use deply_secrets::SecretKey;
 use tokio::time::{Instant, sleep};
 
 use log::DeploymentLog;
 
 pub use control::{ApplicationAction, ControlError};
+use environment::Environment;
+pub use environment::EnvironmentError;
 pub use events::{Event, Events};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -31,6 +33,7 @@ pub struct DeploymentEngine {
     runtime: Arc<dyn ContainerRuntime>,
     proxy: Proxy,
     events: Events,
+    secret_key: SecretKey,
 }
 
 impl DeploymentEngine {
@@ -41,6 +44,7 @@ impl DeploymentEngine {
         runtime: Arc<dyn ContainerRuntime>,
         proxy: Proxy,
         events: Events,
+        secret_key: SecretKey,
     ) -> Self {
         Self {
             database,
@@ -48,6 +52,7 @@ impl DeploymentEngine {
             runtime,
             proxy,
             events,
+            secret_key,
         }
     }
 
@@ -62,7 +67,7 @@ impl DeploymentEngine {
         let live_ids: Vec<DeploymentId> = live.iter().map(|live| live.deployment_id).collect();
         self.runtime.remove_leftovers(&live_ids).await?;
         for live in live.iter().filter(|live| !live.application.is_stopped) {
-            if let Err(error) = self.restore(&live_container(live)).await {
+            if let Err(error) = self.restore(live).await {
                 tracing::error!(application = %live.application.id, ?error, "application was not restored");
             }
         }
@@ -83,21 +88,38 @@ impl DeploymentEngine {
         }
     }
 
-    async fn restore(&self, container: &ApplicationContainer) -> Result<(), RuntimeError> {
-        let id = container.deployment_id;
-        if self.runtime.application_status(id).await?.state == ContainerState::Running {
-            self.proxy.connect(container.application_id).await
+    async fn restore(&self, live: &LiveApplication) -> Result<(), ControlError> {
+        let status = self.runtime.application_status(live.deployment_id).await?;
+        if status.state == ContainerState::Running {
+            Ok(self.proxy.connect(live.application.id).await?)
         } else {
-            self.launch(container).await
+            self.launch(live).await
         }
     }
 
-    async fn launch(&self, container: &ApplicationContainer) -> Result<(), RuntimeError> {
-        self.runtime.start_application(container).await?;
+    async fn launch(&self, live: &LiveApplication) -> Result<(), ControlError> {
+        let environment = self.environment(live.application.id).await?;
         self.runtime
-            .keep_application_running(container.deployment_id)
+            .start_application(&container_for(
+                &live.application,
+                live.deployment_id,
+                live.image_id.clone(),
+                live.live_port,
+                &environment,
+            ))
             .await?;
-        self.proxy.connect(container.application_id).await
+        self.database
+            .save_environment_revision(live.deployment_id, environment.revision)
+            .await?;
+        self.runtime
+            .keep_application_running(live.deployment_id)
+            .await?;
+        self.proxy.connect(live.application.id).await?;
+        Ok(())
+    }
+
+    async fn environment(&self, id: ApplicationId) -> Result<Environment, EnvironmentError> {
+        Environment::load(&self.database, &self.secret_key, id).await
     }
 
     async fn process(&self, job: ClaimedJob) {
@@ -198,9 +220,23 @@ impl DeploymentEngine {
         };
 
         log.write("Starting the new version.").await;
+        let environment = self
+            .environment(application.id)
+            .await
+            .map_err(environment_failure)?;
         self.runtime
-            .start_application(&container_for(&application, id, image_id, application.port))
+            .start_application(&container_for(
+                &application,
+                id,
+                image_id,
+                application.port,
+                &environment,
+            ))
             .await?;
+        self.database
+            .save_environment_revision(id, environment.revision)
+            .await
+            .map_err(storage_failure)?;
         self.proxy.connect(application.id).await?;
 
         self.advance(&application, id, Starting, HealthChecking)
@@ -210,7 +246,8 @@ impl DeploymentEngine {
             application.health_path
         ))
         .await;
-        self.wait_until_healthy(&application, id, log).await?;
+        self.wait_until_healthy(&application, id, &environment, log)
+            .await?;
 
         self.advance(&application, id, HealthChecking, SwitchingTraffic)
             .await?;
@@ -269,6 +306,7 @@ impl DeploymentEngine {
         &self,
         application: &ApplicationRecord,
         id: DeploymentId,
+        environment: &Environment,
         log: &DeploymentLog,
     ) -> Result<(), Failure> {
         let mut routes = self.live_routes().await.map_err(storage_failure)?;
@@ -307,7 +345,8 @@ impl DeploymentEngine {
             sleep(HEALTH_INTERVAL).await;
         };
         for line in self.runtime.application_logs(id).await? {
-            log.write(&format!("app | {line}")).await;
+            log.write(&format!("app | {}", environment.hide_secrets(&line)))
+                .await;
         }
         Err(failure)
     }
@@ -403,23 +442,26 @@ fn container_for(
     deployment_id: DeploymentId,
     image_id: String,
     port: i32,
+    environment: &Environment,
 ) -> ApplicationContainer {
     ApplicationContainer {
         deployment_id,
         application_id: application.id,
         image_id,
         port,
+        environment: environment.entries.clone(),
         limits: application.limits(),
     }
 }
 
-fn live_container(live: &LiveApplication) -> ApplicationContainer {
-    container_for(
-        &live.application,
-        live.deployment_id,
-        live.image_id.clone(),
-        live.live_port,
-    )
+fn environment_failure(error: EnvironmentError) -> Failure {
+    match error {
+        EnvironmentError::Database(error) => storage_failure(error),
+        EnvironmentError::Sealing(_) => Failure::permanent(
+            "secrets_unreadable",
+            "The secrets could not be decrypted with the key of this server.",
+        ),
+    }
 }
 
 fn storage_failure(error: DatabaseError) -> Failure {

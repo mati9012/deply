@@ -4,7 +4,7 @@ use deply_core::{ApplicationId, UserId};
 use deply_database::DatabaseError;
 use deply_runtime::RuntimeError;
 
-use crate::{DeploymentEngine, Event, live_container};
+use crate::{DeploymentEngine, EnvironmentError, Event};
 
 #[derive(Clone, Copy)]
 pub enum ApplicationAction {
@@ -28,6 +28,8 @@ pub enum ControlError {
     #[error(transparent)]
     Database(#[from] DatabaseError),
     #[error(transparent)]
+    Environment(#[from] EnvironmentError),
+    #[error(transparent)]
     Runtime(#[from] RuntimeError),
 }
 
@@ -45,7 +47,7 @@ impl DeploymentEngine {
             ApplicationAction::Stop => self.runtime.stop_application(live.deployment_id).await?,
             ApplicationAction::Start | ApplicationAction::Restart => {
                 self.runtime.stop_application(live.deployment_id).await?;
-                self.launch(&live_container(&live)).await?;
+                self.launch(&live).await?;
             }
         }
         lock.set_stopped(matches!(action, ApplicationAction::Stop))

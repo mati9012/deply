@@ -19,18 +19,19 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 - Historia wdrożeń, logi builda i zdarzenia na żywo przez WebSocket
 - Przywracanie wcześniejszej wersji bez builda, anulowanie wdrożenia
 - Zatrzymywanie, uruchamianie i restart aplikacji
+- Zmienne środowiskowe i zaszyfrowane sekrety, których nie da się odczytać z powrotem
 - CPU i pamięć każdej aplikacji z ostatniej godziny oraz zużycie serwera
 - Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie
 
 ## Czego jeszcze nie ma
 
-Logi aplikacji na żywo, zmienne środowiskowe i sekrety, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
+Logi aplikacji na żywo, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
 
 ## Uruchomienie lokalne
 
 Potrzebujesz Rusta, Node.js 22 lub nowszego, Dockera i `openssl`. Na Ubuntu `scripts/setup-rootless-docker.sh` zastępuje systemową usługę Dockera wersją rootless, więc nie uruchamiaj go na maszynie, na której działają już kontenery.
 
-1. Skopiuj `.env.example` do `.env`. Wpisz to samo hasło w `DEPLY_POSTGRES_PASSWORD` i `DATABASE_URL`. Dobre hasło wygeneruje `openssl rand -hex 24`.
+1. Skopiuj `.env.example` do `.env`. Wpisz to samo hasło w `DEPLY_POSTGRES_PASSWORD` i `DATABASE_URL`. Dobre hasło wygeneruje `openssl rand -hex 24`. Klucz szyfrujący sekrety powstaje przy pierwszym starcie w `~/.local/state/deply/secret.key` albo w `DEPLY_SECRET_KEY_FILE`. Trzymaj jego kopię razem z kopią bazy: bez niego Deply się nie uruchomi.
 2. Ustaw `DEPLY_DOCKER_SOCKET`, na przykład na `/run/user/1000/docker.sock`. Docker Desktop nie jest rootless, więc na komputerze deweloperskim ustaw też `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
 3. Zbuduj panel, a potem uruchom PostgreSQL i serwer:
 

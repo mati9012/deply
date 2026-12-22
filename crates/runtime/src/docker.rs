@@ -187,9 +187,11 @@ impl ContainerRuntime for DockerRuntime {
         let name = self.application_host(container.deployment_id);
         self.remove(&name).await?;
         let memory = i64::from(container.limits.memory_mb) * BYTES_PER_MEGABYTE;
+        let mut environment = container.environment.clone();
+        environment.push(format!("PORT={}", container.port));
         let body = ContainerCreateBody {
             image: Some(container.image_id.clone()),
-            env: Some(vec![format!("PORT={}", container.port)]),
+            env: Some(environment),
             labels: Some(self.deployment_labels("app", container.deployment_id)),
             host_config: Some(HostConfig {
                 network_mode: Some(network),

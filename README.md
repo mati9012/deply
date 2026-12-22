@@ -19,18 +19,19 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Deployment history, build logs and live events over WebSocket
 - Restoring an earlier version without a build, cancelling a deployment
 - Stopping, starting and restarting applications
+- Environment variables and encrypted secrets that cannot be read back
 - CPU and memory of each application over the last hour, and the usage of the server
 - Recovery of applications and interrupted deployments after a restart
 
 ## Not built yet
 
-Live application logs, environment variables and secrets, private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
+Live application logs, private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
 
 ## Run it locally
 
 You need Rust, Node.js 22 or newer, Docker and `openssl`. On Ubuntu, `scripts/setup-rootless-docker.sh` replaces the system Docker service with rootless Docker, so do not run it on a machine that already hosts containers.
 
-1. Copy `.env.example` to `.env`. Put the same password in `DEPLY_POSTGRES_PASSWORD` and `DATABASE_URL`. `openssl rand -hex 24` makes a good one.
+1. Copy `.env.example` to `.env`. Put the same password in `DEPLY_POSTGRES_PASSWORD` and `DATABASE_URL`. `openssl rand -hex 24` makes a good one. The key that encrypts secrets is created on the first start in `~/.local/state/deply/secret.key`, or at `DEPLY_SECRET_KEY_FILE`. Back it up together with the database: without it Deply does not start.
 2. Set `DEPLY_DOCKER_SOCKET`, for example to `/run/user/1000/docker.sock`. Docker Desktop is not rootless, so on a development machine also set `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
 3. Build the panel, then start PostgreSQL and the server:
 
@@ -78,6 +79,8 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET | `/api/v1/apps/{id}/status` | Container state, start time and restarts |
 | GET | `/api/v1/apps/{id}/metrics` | CPU and memory over the last hour |
 | POST | `/api/v1/apps/{id}/start`, `stop`, `restart` | Control the live version |
+| GET | `/api/v1/apps/{id}/environment` | Variables, and names of secrets without their values |
+| PUT, DELETE | `/api/v1/apps/{id}/environment/{name}` | Set or remove a variable or a secret |
 | POST | `/api/v1/apps/{id}/deploy` | Deploy, with an optional `Idempotency-Key` |
 | GET | `/api/v1/apps/{id}/deployments` | Deployment history |
 | GET | `/api/v1/deployments` | Recent deployments of every application |

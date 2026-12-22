@@ -7,8 +7,9 @@ use axum::{
 use deply_auth::PasswordHashingFailed;
 use deply_core::InvalidValue;
 use deply_database::DatabaseError;
-use deply_deployment::ControlError;
+use deply_deployment::{ControlError, EnvironmentError};
 use deply_monitoring::MonitoringError;
+use deply_secrets::SealingFailed;
 use serde_json::json;
 
 #[derive(Debug)]
@@ -24,6 +25,7 @@ pub enum ApiError {
     DeploymentInProgress,
     NotDeployed,
     ActionUnavailable,
+    TooManyVariables,
     BodyTooLarge,
     UnsupportedMediaType,
     TooManyAttempts,
@@ -82,6 +84,11 @@ impl ApiError {
                 "action_unavailable",
                 "This deployment can no longer be changed this way.",
             ),
+            Self::TooManyVariables => (
+                StatusCode::CONFLICT,
+                "too_many_variables",
+                "An application can have at most 100 variables and secrets.",
+            ),
             Self::BodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "body_too_large",
@@ -123,6 +130,7 @@ impl From<DatabaseError> for ApiError {
             DatabaseError::InvalidSetupCode => Self::InvalidSetupCode,
             DatabaseError::DeploymentInProgress => Self::DeploymentInProgress,
             DatabaseError::NotDeployed => Self::NotDeployed,
+            DatabaseError::TooManyVariables => Self::TooManyVariables,
             DatabaseError::StaleDeployment => Self::ActionUnavailable,
             other => {
                 tracing::error!(error = ?other, "database error");
@@ -135,12 +143,21 @@ impl From<DatabaseError> for ApiError {
 impl From<ControlError> for ApiError {
     fn from(error: ControlError) -> Self {
         match error {
-            ControlError::Database(error) => error.into(),
+            ControlError::Database(error)
+            | ControlError::Environment(EnvironmentError::Database(error)) => error.into(),
+            ControlError::Environment(EnvironmentError::Sealing(error)) => error.into(),
             ControlError::Runtime(error) => {
                 tracing::error!(?error, "runtime error");
                 Self::Internal
             }
         }
+    }
+}
+
+impl From<SealingFailed> for ApiError {
+    fn from(error: SealingFailed) -> Self {
+        tracing::error!(?error, "secrets error");
+        Self::Internal
     }
 }
 

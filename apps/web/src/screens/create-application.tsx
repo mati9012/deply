@@ -1,6 +1,15 @@
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
-import { type Application, type Deployment, type Project, type Settings, post } from "../api";
+import {
+  type Application,
+  type Deployment,
+  type Project,
+  type Settings,
+  type VariableDraft,
+  post,
+  put,
+  saveVariable,
+} from "../api";
 import {
   DEFAULT_SETTINGS,
   FormSection,
@@ -8,6 +17,7 @@ import {
   memoryLabel,
 } from "../components/settings-fields";
 import { ErrorNotice, Field, Loading } from "../components/ui";
+import { VariableInputs } from "../components/variable-inputs";
 import { useMessages } from "../language";
 import { useAction, useResource } from "../live";
 
@@ -36,21 +46,38 @@ function CreateApplicationForm({
   const [projectName, setProjectName] = useState("");
   const [name, setName] = useState("");
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [variables, setVariables] = useState<VariableDraft[]>([]);
+  const [created, setCreated] = useState<Application>();
   const { isBusy, error, run } = useAction();
+
+  const save = async (): Promise<Application> => {
+    if (created) {
+      return put<Application>(`/apps/${created.id}`, settings);
+    }
+    let target = projectId;
+    if (target === NEW_PROJECT) {
+      target = (await post<Project>("/projects", { name: projectName })).id;
+      setProjectId(target);
+      reload();
+    }
+    const application = await post<Application>(`/projects/${target}/apps`, {
+      name,
+      ...settings,
+    });
+    setCreated(application);
+    return application;
+  };
+
+  const addVariable = (is_secret: boolean) =>
+    setVariables([...variables, { name: "", value: "", is_secret }]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     run(async () => {
-      let target = projectId;
-      if (target === NEW_PROJECT) {
-        target = (await post<Project>("/projects", { name: projectName })).id;
-        setProjectId(target);
-        reload();
+      const application = await save();
+      for (const variable of variables) {
+        await saveVariable(application.id, variable);
       }
-      const application = await post<Application>(`/projects/${target}/apps`, {
-        name,
-        ...settings,
-      });
       const deployment = await post<Deployment>(`/apps/${application.id}/deploy`);
       await navigate(`/deployments/${deployment.id}`);
     });
@@ -69,6 +96,7 @@ function CreateApplicationForm({
                 <Field label={form.project}>
                   <select
                     name="project"
+                    disabled={created !== undefined}
                     value={projectId}
                     onChange={(event) => setProjectId(event.target.value)}
                   >
@@ -99,6 +127,7 @@ function CreateApplicationForm({
               <input
                 required
                 name="name"
+                disabled={created !== undefined}
                 pattern={SLUG_PATTERN}
                 title={form.slugHint}
                 autoComplete="off"
@@ -108,6 +137,31 @@ function CreateApplicationForm({
             </Field>
           </FormSection>
           <SettingsFields settings={settings} onChange={setSettings} />
+          <FormSection title={messages.environment.title} hint={messages.environment.formHint}>
+            {variables.map((variable, position) => (
+              <div key={position} className="variable">
+                <VariableInputs
+                  draft={variable}
+                  onChange={(next) => setVariables(variables.with(position, next))}
+                />
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setVariables(variables.toSpliced(position, 1))}
+                >
+                  {messages.environment.remove}
+                </button>
+              </div>
+            ))}
+            <div className="actions">
+              <button type="button" className="button" onClick={() => addVariable(false)}>
+                {messages.environment.addVariable}
+              </button>
+              <button type="button" className="button" onClick={() => addVariable(true)}>
+                {messages.environment.addSecret}
+              </button>
+            </div>
+          </FormSection>
         </div>
         <aside className="card form-aside">
           <h2>{form.next}</h2>

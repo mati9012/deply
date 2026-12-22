@@ -78,6 +78,12 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await page.getByLabel("Name", { exact: true }).fill("web");
     await page.getByLabel("Repository").fill("user/web");
     await page.getByLabel("Memory").selectOption("128");
+    await button("Add variable").click();
+    await page.getByLabel("Variable name").fill("LOG_LEVEL");
+    await page.getByLabel("Variable value").fill("info");
+    await button("Add secret").click();
+    await page.getByLabel("Secret name").fill("API_TOKEN");
+    await page.getByLabel("Secret value").fill("first-secret-value");
     await snapshot(page, "create");
     await button("Deploy").click();
     await expect(heading("Deploying v0.1.0")).toBeVisible();
@@ -146,6 +152,29 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await expect(page.getByLabel("Port")).toHaveValue("8000");
   });
 
+  await test.step("changes variables and replaces secrets", async () => {
+    await page.getByRole("link", { name: "Environment" }).click();
+    const secret = page.getByRole("form", { name: "API_TOKEN" });
+    await expect(secret).toContainText("Saved today");
+    await expect(page.getByLabel("Value of LOG_LEVEL")).toHaveValue("info");
+    await page.getByLabel("Value of LOG_LEVEL").fill("debug");
+    await button("Save").click();
+    await expect(page.getByText("Restart application?")).toBeVisible();
+    await secret.getByRole("button", { name: "Replace" }).click();
+    await page.getByLabel("Value of API_TOKEN").fill("second\nsecret");
+    await snapshot(page, "environment");
+    await button("Save").click();
+    await expect(secret).toContainText("Saved today");
+    await button("Add secret").click();
+    await page.getByLabel("Secret name").fill("API_TOKEN");
+    await expect(page.getByRole("alert")).toContainText("already exists");
+    await button("Cancel").click();
+    await button("Restart now").click();
+    await expect(page.getByText("Restart application?")).toBeHidden();
+    await secret.getByRole("button", { name: "Remove" }).click();
+    await expect(secret).toBeHidden();
+  });
+
   await test.step("works in Polish and on a phone", async () => {
     await button("Polski").click();
     await expect(page.locator("html")).toHaveAttribute("lang", "pl");
@@ -158,6 +187,11 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await expect(heading("web")).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await snapshot(page, "phone-pl");
+    await page.getByRole("link", { name: "Środowisko" }).click();
+    await expect(heading("web")).toBeVisible();
+    await expect(page.getByLabel("Wartość LOG_LEVEL")).toHaveValue("debug");
+    await expectNoHorizontalOverflow(page);
+    await snapshot(page, "phone-environment-pl");
     await button("Menu").click();
     await page.getByRole("link", { name: "Wdrożenia", exact: true }).first().click();
     await expect(heading("Wdrożenia")).toBeVisible();

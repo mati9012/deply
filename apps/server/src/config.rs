@@ -13,6 +13,7 @@ use url::Url;
 
 const DEFAULT_LISTEN: &str = "127.0.0.1:8080";
 const DEFAULT_PROXY_PORT: &str = "8081";
+const DEFAULT_SECRET_KEY_FILE: &str = ".local/state/deply/secret.key";
 const INSTANCE: &str = "deply";
 const ROOTFUL_SOCKET: &str = "/var/run/docker.sock";
 
@@ -20,6 +21,7 @@ pub struct Config {
     pub listen: SocketAddr,
     pub public_url: Url,
     pub proxy_port: u16,
+    pub secret_key_file: PathBuf,
     pub database: PgConnectOptions,
     pub github: GitHub,
     pub runtime: RuntimeConfig,
@@ -43,6 +45,7 @@ impl Config {
             listen,
             public_url,
             proxy_port: parse("DEPLY_PROXY_PORT", DEFAULT_PROXY_PORT)?,
+            secret_key_file: secret_key_file()?,
             database: database
                 .parse()
                 .map_err(|_| anyhow!("DATABASE_URL is not a valid PostgreSQL address"))?,
@@ -54,6 +57,15 @@ impl Config {
             },
         })
     }
+}
+
+fn secret_key_file() -> Result<PathBuf> {
+    if let Some(file) = env::var_os("DEPLY_SECRET_KEY_FILE").filter(|file| !file.is_empty()) {
+        return Ok(file.into());
+    }
+    env::home_dir()
+        .map(|home| home.join(DEFAULT_SECRET_KEY_FILE))
+        .context("DEPLY_SECRET_KEY_FILE is not set and there is no home directory")
 }
 
 fn docker_socket() -> PathBuf {

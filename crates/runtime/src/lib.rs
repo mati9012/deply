@@ -47,6 +47,7 @@ pub struct ApplicationContainer {
     pub application_id: ApplicationId,
     pub image_id: String,
     pub port: i32,
+    pub environment: Vec<String>,
     pub limits: ResourceLimits,
 }
 

@@ -1,4 +1,5 @@
 mod config;
+mod secret_key;
 
 use std::{io::Write, net::SocketAddr, sync::Arc};
 
@@ -23,6 +24,7 @@ pub async fn serve(
 ) -> Result<()> {
     let database = Database::connect(config.database).await?;
     let _lock = database.lock_server().await?;
+    let secret_key = secret_key::load(&database, &config.secret_key_file).await?;
     let runtime: Arc<dyn ContainerRuntime> =
         Arc::new(DockerRuntime::connect(config.runtime).await?);
     let events = Events::default();
@@ -37,6 +39,7 @@ pub async fn serve(
         Arc::clone(&runtime),
         Proxy::new(runtime, config.proxy_port)?,
         events.clone(),
+        secret_key,
     ));
     engine.recover().await?;
     let application = router(ApiState::new(

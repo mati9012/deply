@@ -125,6 +125,7 @@ impl Stack {
             listen: self.address,
             public_url: format!("http://{}", self.address).parse()?,
             proxy_port: self.proxy_port,
+            secret_key_file: self.secret_key_file(),
             database: format!(
                 "postgres://postgres:e2e@127.0.0.1:{}/postgres",
                 self.postgres_port
@@ -141,6 +142,10 @@ impl Stack {
                 allows_rootful_docker: true,
             },
         })
+    }
+
+    pub fn secret_key_file(&self) -> PathBuf {
+        std::env::temp_dir().join(&self.instance).join("secret.key")
     }
 
     pub async fn start_server(&mut self) -> Result<()> {
@@ -325,6 +330,7 @@ impl Drop for Stack {
         if let Some(server) = self.server.take() {
             server.abort();
         }
+        std::fs::remove_dir_all(std::env::temp_dir().join(&self.instance)).ok();
         let filter = format!("name={}", self.instance);
         remove_all(
             &["ps", "--all", "--quiet", "--filter", &filter],

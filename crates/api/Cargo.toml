@@ -17,6 +17,7 @@ deply-core.workspace = true
 deply-database.workspace = true
 deply-deployment.workspace = true
 deply-monitoring.workspace = true
+deply-secrets.workspace = true
 futures-util.workspace = true
 rust-embed.workspace = true
 serde.workspace = true

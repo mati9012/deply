@@ -16,6 +16,7 @@ deply-database.workspace = true
 deply-git.workspace = true
 deply-proxy.workspace = true
 deply-runtime.workspace = true
+deply-secrets.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

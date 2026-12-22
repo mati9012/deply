@@ -19,6 +19,7 @@ deply-database.workspace = true
 deply-deployment.workspace = true
 deply-git.workspace = true
 deply-monitoring.workspace = true
+deply-secrets.workspace = true
 deply-proxy.workspace = true
 deply-runtime.workspace = true
 sqlx.workspace = true

@@ -20,6 +20,7 @@ visitor ──> Caddy ──> application container (private network)
 | `auth` | Password hashing, tokens, setup codes, attempt limits |
 | `database` | Migrations and every SQL query |
 | `git` | Resolves a GitHub branch to a commit |
+| `secrets` | Key file and authenticated encryption |
 | `runtime` | `ContainerRuntime` trait and its Docker implementation |
 | `proxy` | Caddy configuration and health probes |
 | `deployment` | Pipeline, retries, cancelling, recovery, application control, live events |
@@ -52,6 +53,12 @@ A deployment can be cancelled until `switching_traffic`. The worker stops the bu
 
 The panel is served from the same address as the API with a policy that allows only its own scripts, styles and fonts. It loads nothing from other servers. The setup screen is a separate address printed by `deply setup`, so no public route reveals whether the server already has an owner.
 
+## Environment
+
+Variables are stored as text and secrets are encrypted with XChaCha20-Poly1305. The key lives in a separate file, so a database copy alone reveals nothing. Each value is bound to its application and name, so a value moved to another row does not decrypt. On start, Deply checks that the key belongs to the database and refuses to run without it.
+
+Values are given to the container when it starts, never to the build. After a change, the panel offers a restart. Secrets of at least 6 characters are masked in the application lines that Deply copies into the deployment log.
+
 ## Live events
 
 `/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
@@ -78,6 +85,7 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Versions | Deply numbers them itself | Works without Git tags and writes nothing to GitHub |
 | Live updates | WebSocket | One channel for statuses and logs |
 | Metrics | Last hour in memory | No constant writes to the database |
+| Secret key | A separate file readable only by Deply | A stolen database copy is useless without it |
 | License | AGPL-3.0-only | Hosted modifications stay open |
 | Changes | Pull requests to a protected `main` | Nothing lands without green CI |
 

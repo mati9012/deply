@@ -5,6 +5,7 @@ import { Layout } from "./components/layout";
 import { ErrorNotice, Loading } from "./components/ui";
 import { LiveProvider } from "./live";
 import { ApplicationLayout } from "./screens/application";
+import { ApplicationEnvironment } from "./screens/application-environment";
 import { ApplicationHistory } from "./screens/application-history";
 import { ApplicationOverview } from "./screens/application-overview";
 import { ApplicationSettings } from "./screens/application-settings";
@@ -64,6 +65,7 @@ export function App() {
           <Route path="applications/:id" element={<ApplicationLayout />}>
             <Route index element={<ApplicationOverview />} />
             <Route path="deployments" element={<ApplicationHistory />} />
+            <Route path="environment" element={<ApplicationEnvironment />} />
             <Route path="settings" element={<ApplicationSettings />} />
           </Route>
           <Route path="deployments" element={<Deployments />} />

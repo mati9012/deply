@@ -66,6 +66,16 @@ validated_text!(
     is_health_path,
     "Use a path that starts with / and contains only letters, digits and - _ . / characters."
 );
+validated_text!(
+    VariableName,
+    is_variable_name,
+    "Use letters, digits and underscores, starting with a letter or underscore. PORT is set in the settings."
+);
+validated_text!(
+    VariableValue,
+    is_variable_value,
+    "Use at most 16384 bytes without null characters."
+);
 validated_text!(CommitSha, is_commit_sha, "This is not a full commit SHA.");
 validated_text!(
     EmailAddress,
@@ -125,6 +135,19 @@ fn is_health_path(value: &str) -> bool {
         && !value.contains("//")
 }
 
+fn is_variable_name(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && !value.starts_with(|first: char| first.is_ascii_digit())
+        && value != "PORT"
+}
+
+fn is_variable_value(value: &str) -> bool {
+    value.len() <= 16384 && !value.contains('\0')
+}
+
 fn is_commit_sha(value: &str) -> bool {
     value.len() == 40
         && value
@@ -172,7 +195,10 @@ impl ResourceLimits {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_branch_name, is_email, is_health_path, is_repository_name, is_slug};
+    use super::{
+        is_branch_name, is_email, is_health_path, is_repository_name, is_slug, is_variable_name,
+        is_variable_value,
+    };
 
     #[test]
     fn accepts_ordinary_values() {
@@ -183,6 +209,8 @@ mod tests {
         assert!(is_health_path("/health"));
         assert!(is_health_path("/"));
         assert!(is_email("owner@example.com"));
+        assert!(is_variable_name("DATABASE_URL"));
+        assert!(is_variable_value("line\nline"));
     }
 
     #[test]
@@ -202,6 +230,14 @@ mod tests {
         ] {
             assert!(!is_repository_name(value), "{value}");
         }
+    }
+
+    #[test]
+    fn rejects_unsafe_variables() {
+        for value in ["", "PORT", "1A", "A=B", "A B", "A-B", "A\n"] {
+            assert!(!is_variable_name(value), "{value}");
+        }
+        assert!(!is_variable_value("a\0b"));
     }
 
     #[test]

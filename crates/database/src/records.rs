@@ -1,6 +1,6 @@
 use deply_core::{
     ApplicationId, BranchName, CommitSha, DeploymentId, DeploymentStatus, HealthPath, ProjectId,
-    RepositoryName, ResourceLimits, Slug, UserId, Version,
+    RepositoryName, ResourceLimits, Slug, UserId, VariableName, Version,
 };
 use serde::Serialize;
 use sqlx::FromRow;
@@ -121,4 +121,12 @@ pub struct DeploymentLogRecord {
     pub message: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+
+#[derive(FromRow)]
+pub struct EnvironmentEntry {
+    pub name: VariableName,
+    pub value: Option<String>,
+    pub sealed_value: Option<Vec<u8>>,
+    pub updated_at: OffsetDateTime,
 }

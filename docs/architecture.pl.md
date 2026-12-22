@@ -20,6 +20,7 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | `auth` | Hasła, tokeny, kody, limity prób |
 | `database` | Migracje i wszystkie zapytania SQL |
 | `git` | Zamiana gałęzi GitHub na commit |
+| `secrets` | Plik klucza i szyfrowanie z uwierzytelnieniem |
 | `runtime` | Trait `ContainerRuntime` i jego implementacja dla Dockera |
 | `proxy` | Konfiguracja Caddy i health checki |
 | `deployment` | Przebieg wdrożenia, ponowienia, anulowanie, odtwarzanie, sterowanie aplikacją, zdarzenia na żywo |
@@ -52,6 +53,12 @@ Wdrożenie można anulować do etapu `switching_traffic`. Worker zatrzymuje buil
 
 Panel działa pod tym samym adresem co API, z polityką dopuszczającą tylko własne skrypty, style i czcionki. Niczego nie wczytuje z innych serwerów. Ekran zakładania konta to osobny adres wypisywany przez `deply setup`, więc żadna publiczna trasa nie zdradza, czy serwer ma już właściciela.
 
+## Środowisko
+
+Zmienne są zapisane jako tekst, a sekrety szyfruje XChaCha20-Poly1305. Klucz leży w osobnym pliku, więc sama kopia bazy niczego nie ujawnia. Każda wartość jest związana z aplikacją i nazwą, więc przeniesiona do innego wiersza nie da się odszyfrować. Przy starcie Deply sprawdza, czy klucz pasuje do bazy, i bez niego nie działa.
+
+Wartości dostaje kontener przy uruchomieniu, a build nigdy. Po zmianie panel proponuje restart. Sekrety o długości co najmniej 6 znaków są maskowane w liniach aplikacji, które Deply kopiuje do logu wdrożenia.
+
 ## Zdarzenia na żywo
 
 `/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
@@ -78,6 +85,7 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Wersje | Deply numeruje je sam | Działa bez tagów Git i nic nie zapisuje na GitHubie |
 | Dane na żywo | WebSocket | Jeden kanał na statusy i logi |
 | Metryki | Ostatnia godzina w pamięci | Bez ciągłych zapisów do bazy |
+| Klucz sekretów | Osobny plik dostępny tylko dla Deply | Skradziona kopia bazy jest bez niego bezużyteczna |
 | Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |
 | Zmiany | Pull requesty do chronionego `main` | Nic nie wchodzi bez zielonego CI |
 

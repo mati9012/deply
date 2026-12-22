@@ -83,6 +83,24 @@ export interface ApplicationSummary extends Application {
   latest_deployment: Deployment | null;
 }
 
+export interface Variable {
+  name: string;
+  is_secret: boolean;
+  value: string | null;
+  updated_at: string;
+}
+
+export interface Environment {
+  is_restart_needed: boolean;
+  variables: Variable[];
+}
+
+export interface VariableDraft {
+  name: string;
+  value: string;
+  is_secret: boolean;
+}
+
 export interface Stage {
   status: DeploymentStatus;
   started_at: string;
@@ -147,3 +165,7 @@ export async function request<T>(method: Method, path: string, body?: unknown): 
 export const get = <T>(path: string) => request<T>("GET", path);
 export const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body);
 export const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
+export const remove = (path: string) => request<void>("DELETE", path);
+
+export const saveVariable = (applicationId: string, { name, value, is_secret }: VariableDraft) =>
+  put(`/apps/${applicationId}/environment/${name}`, { value, is_secret });
