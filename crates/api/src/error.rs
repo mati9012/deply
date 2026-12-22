@@ -26,6 +26,7 @@ pub enum ApiError {
     NotDeployed,
     ActionUnavailable,
     TooManyVariables,
+    DomainsUnavailable,
     BodyTooLarge,
     UnsupportedMediaType,
     TooManyAttempts,
@@ -88,6 +89,11 @@ impl ApiError {
                 StatusCode::CONFLICT,
                 "too_many_variables",
                 "An application can have at most 100 variables and secrets.",
+            ),
+            Self::DomainsUnavailable => (
+                StatusCode::CONFLICT,
+                "domains_unavailable",
+                "Set DEPLY_SERVER_ADDRESS to the public address of this server to use domains.",
             ),
             Self::BodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,

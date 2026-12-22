@@ -22,6 +22,7 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | Wrogi Dockerfile | Jednorazowy rootless BuildKit w osobnej sieci, bez socketu Dockera, ścieżek hosta i sekretów serwera, z limitem 2 GB pamięci, 2 CPU, 1024 procesów i 15 minut |
 | Obraz podszywający się pod inny | Obrazy uruchamiane po identyfikatorze treści, a własne obrazy Deply przypięte do digestów |
 | Skradziona kopia bazy | Sekrety aplikacji są zaszyfrowane kluczem z osobnego pliku z prawami 600. API nigdy ich nie zwraca. |
+| Nadużycie domen | Certyfikat jest zamawiany dopiero, gdy DNS wskazuje na ten serwer. Nieznane nazwy dostają 404, a trasy lokalne nie są dostępne publicznie. |
 | Przejęta aplikacja | Osobna sieć na aplikację, brak wystawionych portów, tylko uprawnienia `CHOWN`, `SETGID` i `SETUID`, `no-new-privileges` oraz limity pamięci, CPU i procesów |
 | Przejęcie ruchu | API administracyjne Caddy słucha tylko wewnątrz kontenera Caddy |
 | Ucieczka z kontenera | Wymagany rootless Docker. Deply nie wystartuje z demonem działającym jako root, chyba że zezwala na to flaga deweloperska. |
@@ -34,6 +35,7 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Buildy i aplikacje mają dostęp do internetu, a przez to do adresów osiągalnych z serwera, takich jak sieci prywatne i metadane chmury. Reguły firewalla doda installer. Do tego czasu nie wdrażaj niezaufanego kodu na serwerze z dostępem do wrażliwej sieci.
 - Kontenery builda działają bez domyślnych profili seccomp i AppArmor, bo rootless BuildKit musi tworzyć przestrzenie nazw. Zewnętrzną granicą jest rootless Docker.
 - Kto kontroluje demona Dockera lub działa jako użytkownik Deply, odczyta sekrety aplikacji, bo kontenery potrzebują ich jawnie. Aplikacja może też wypisać własne sekrety w postaci, której Deply nie rozpozna.
+- Każdy lokalny użytkownik serwera może słuchać na portach od 80 wzwyż, bo wymaga tego rootless Docker.
 - Build nie ma limitu miejsca na dysku, a stare obrazy nie są jeszcze usuwane.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.
 - Domyślne pule adresów Dockera pozwalają na około 30 sieci aplikacji na serwer.

@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use deply::{Config, GitHub, RuntimeConfig, issue_setup_code, serve};
+use deply::{Config, GitHub, PublicAccess, Resolver, RuntimeConfig, issue_setup_code, serve};
 use reqwest::{Client, Method, Response, StatusCode, header};
 use serde_json::{Value, json};
 use tokio::{
@@ -30,6 +30,8 @@ pub struct Stack {
     pub instance: String,
     pub address: SocketAddr,
     pub proxy_port: u16,
+    pub public_access: Option<PublicAccess>,
+    pub resolver: Resolver,
     postgres_port: u16,
     git_port: u16,
     server: Option<JoinHandle<Result<()>>>,
@@ -42,6 +44,8 @@ impl Stack {
         let mut stack = Self {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, free_port().await?)),
             proxy_port: free_port().await?,
+            public_access: None,
+            resolver: Resolver::default(),
             postgres_port: free_port().await?,
             git_port: free_port().await?,
             server: None,
@@ -125,6 +129,8 @@ impl Stack {
             listen: self.address,
             public_url: format!("http://{}", self.address).parse()?,
             proxy_port: self.proxy_port,
+            public_access: self.public_access.clone(),
+            resolver: self.resolver.clone(),
             secret_key_file: self.secret_key_file(),
             database: format!(
                 "postgres://postgres:e2e@127.0.0.1:{}/postgres",
@@ -512,7 +518,7 @@ pub fn session_cookie(response: &Response) -> Result<String> {
 
 pub fn website(version: &str) -> String {
     format!(
-        "FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        "FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 RUN mkdir /www && echo ok > /www/health && echo {version} > /www/index.html
 CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]
 "
@@ -548,7 +554,7 @@ fn docker_socket() -> Result<PathBuf> {
         .context("the tests need Docker on a Unix socket")
 }
 
-async fn free_port() -> Result<u16> {
+pub async fn free_port() -> Result<u16> {
     Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await?
         .local_addr()?

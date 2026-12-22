@@ -1,6 +1,7 @@
 mod access;
 mod control;
 mod deployments;
+mod domains;
 mod environment;
 mod events;
 mod failures;

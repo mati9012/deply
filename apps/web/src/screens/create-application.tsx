@@ -10,6 +10,7 @@ import {
   put,
   saveVariable,
 } from "../api";
+import { DomainInput, toHostname } from "../components/domain-input";
 import {
   DEFAULT_SETTINGS,
   FormSection,
@@ -20,6 +21,7 @@ import { ErrorNotice, Field, Loading } from "../components/ui";
 import { VariableInputs } from "../components/variable-inputs";
 import { useMessages } from "../language";
 import { useAction, useResource } from "../live";
+import { useDomains } from "./domains";
 
 const NEW_PROJECT = "";
 const SLUG_PATTERN = "[a-z0-9]([a-z0-9\\-]{0,38}[a-z0-9])?";
@@ -47,6 +49,8 @@ function CreateApplicationForm({
   const [name, setName] = useState("");
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [variables, setVariables] = useState<VariableDraft[]>([]);
+  const [domain, setDomain] = useState("");
+  const { data: domains } = useDomains();
   const [created, setCreated] = useState<Application>();
   const { isBusy, error, run } = useAction();
 
@@ -77,6 +81,10 @@ function CreateApplicationForm({
       const application = await save();
       for (const variable of variables) {
         await saveVariable(application.id, variable);
+      }
+      if (domain) {
+        await post(`/apps/${application.id}/domains`, { hostname: toHostname(domain) });
+        setDomain("");
       }
       const deployment = await post<Deployment>(`/apps/${application.id}/deploy`);
       await navigate(`/deployments/${deployment.id}`);
@@ -162,6 +170,11 @@ function CreateApplicationForm({
               </button>
             </div>
           </FormSection>
+          {domains?.server_address && (
+            <FormSection title={messages.domains.singular} hint={messages.domains.formHint}>
+              <DomainInput isRequired={false} value={domain} onChange={setDomain} />
+            </FormSection>
+          )}
         </div>
         <aside className="card form-aside">
           <h2>{form.next}</h2>
@@ -174,7 +187,7 @@ function CreateApplicationForm({
               )}
             </li>
             <li>{form.stepHealth(settings.health_path)}</li>
-            <li>{form.stepOpen(hostname)}</li>
+            <li>{form.stepOpen(domain ? toHostname(domain) : hostname)}</li>
           </ol>
           {error && <ErrorNotice error={error} />}
           <button type="submit" className="button button-primary" disabled={isBusy}>

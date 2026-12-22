@@ -36,6 +36,7 @@ export interface Application extends Settings {
   name: string;
   hostname: string;
   url: string;
+  domain: string | null;
   live_deployment_id: string | null;
   is_stopped: boolean;
 }
@@ -99,6 +100,24 @@ export interface VariableDraft {
   name: string;
   value: string;
   is_secret: boolean;
+}
+
+export interface Domain {
+  id: string;
+  application_id: string;
+  application_name: string;
+  project_name: string;
+  hostname: string;
+  found_addresses: string[];
+  created_at: string;
+  checked_at: string | null;
+  verified_at: string | null;
+  certificate_expires_at: string | null;
+}
+
+export interface DomainList {
+  server_address: string | null;
+  domains: Domain[];
 }
 
 export interface Stage {

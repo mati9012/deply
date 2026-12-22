@@ -22,6 +22,7 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, 2 CPUs, 1024 processes and 15 minutes |
 | Hostile image replacing another | Images run by content ID, and Deply's own images are pinned to digests |
 | Stolen database copy | Application secrets are encrypted with a key kept in a separate file with mode 600. The API never returns them. |
+| Domain abuse | A certificate is requested only after DNS points to this server. Unknown host names get 404, and local routes are not served publicly. |
 | Compromised application | A private network per application, no published ports, all capabilities dropped except `CHOWN`, `SETGID` and `SETUID`, `no-new-privileges`, and memory, CPU and process limits |
 | Traffic hijacking | The Caddy admin API listens only inside the Caddy container |
 | Container escape | Rootless Docker is required. Deply refuses to start with a root daemon unless a development flag allows it. |
@@ -34,6 +35,7 @@ The end-to-end tests check most of these by trying to break them.
 - Builds and applications can reach the internet and, through it, addresses the server can reach, such as private networks and cloud metadata. The installer will add firewall rules. Until then, do not deploy untrusted code on a server with access to a sensitive network.
 - Build containers run without the default seccomp and AppArmor profiles because rootless BuildKit needs to create namespaces. Rootless Docker is the outer boundary.
 - Anyone who controls the Docker daemon or runs as the Deply user can read application secrets, because containers need them in plain text. An application can also print its own secrets in a form Deply does not recognise.
+- Every local user of the server can listen on ports from 80 up, because rootless Docker needs it.
 - Build disk usage has no quota and old images are not removed yet.
 - The attempt limit is kept in memory and counts by network address. Behind a reverse proxy, all clients would share one address.
 - Docker's default address pools allow about 30 application networks per server.

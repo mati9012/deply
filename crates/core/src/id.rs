@@ -25,4 +25,11 @@ macro_rules! identifiers {
     )+};
 }
 
-identifiers!(ApplicationId, DeploymentId, JobId, ProjectId, UserId);
+identifiers!(
+    ApplicationId,
+    DeploymentId,
+    DomainId,
+    JobId,
+    ProjectId,
+    UserId
+);

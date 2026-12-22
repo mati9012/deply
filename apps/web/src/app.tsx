@@ -5,6 +5,7 @@ import { Layout } from "./components/layout";
 import { ErrorNotice, Loading } from "./components/ui";
 import { LiveProvider } from "./live";
 import { ApplicationLayout } from "./screens/application";
+import { ApplicationDomains } from "./screens/application-domains";
 import { ApplicationEnvironment } from "./screens/application-environment";
 import { ApplicationHistory } from "./screens/application-history";
 import { ApplicationLogs } from "./screens/application-logs";
@@ -14,6 +15,7 @@ import { Applications } from "./screens/applications";
 import { CreateApplication } from "./screens/create-application";
 import { DeploymentScreen } from "./screens/deployment";
 import { Deployments } from "./screens/deployments";
+import { Domains } from "./screens/domains";
 import { Login } from "./screens/login";
 import { NotFound } from "./screens/not-found";
 import { Overview } from "./screens/overview";
@@ -68,10 +70,12 @@ export function App() {
             <Route path="deployments" element={<ApplicationHistory />} />
             <Route path="logs" element={<ApplicationLogs />} />
             <Route path="environment" element={<ApplicationEnvironment />} />
+            <Route path="domains" element={<ApplicationDomains />} />
             <Route path="settings" element={<ApplicationSettings />} />
           </Route>
           <Route path="deployments" element={<Deployments />} />
           <Route path="deployments/:id" element={<DeploymentScreen />} />
+          <Route path="domains" element={<Domains />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

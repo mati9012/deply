@@ -59,6 +59,12 @@ Zmienne są zapisane jako tekst, a sekrety szyfruje XChaCha20-Poly1305. Klucz le
 
 Wartości dostaje kontener przy uruchomieniu, a build nigdy. Po zmianie panel proponuje restart. Każda linia wypisana przez aplikację jest maskowana, zanim opuści warstwę kontenerów: znikają wartości, które przy starcie kontenera były sekretami i mają co najmniej 6 znaków.
 
+## Domeny
+
+Nowa domena czeka, aż wszystkie adresy w jej DNS będą adresem tego serwera. Dopiero wtedy Caddy dowiaduje się o niej i prosi Let's Encrypt o certyfikat, więc literówka lub cudza domena nie zużywa limitów. Deply sprawdza DNS co minutę, a certyfikat potwierdza, łącząc się z Caddy i weryfikując go tak jak przeglądarka.
+
+Adresy lokalne i trasy health checków działają na osobnym porcie loopback i nie są dostępne przez porty 80 i 443. Panel zostaje na adresie loopback; otwórz go przez tunel SSH.
+
 ## Zdarzenia na żywo
 
 `/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
@@ -88,6 +94,7 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Dane na żywo | WebSocket | Jeden kanał na statusy i logi |
 | Metryki | Ostatnia godzina w pamięci | Bez ciągłych zapisów do bazy |
 | Klucz sekretów | Osobny plik dostępny tylko dla Deply | Skradziona kopia bazy jest bez niego bezużyteczna |
+| Porty 80 i 443 | `ip_unprivileged_port_start=80` ustawiane przez skrypt | Działa z rootless Dockerem bez reguł firewalla |
 | Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |
 | Zmiany | Pull requesty do chronionego `main` | Nic nie wchodzi bez zielonego CI |
 

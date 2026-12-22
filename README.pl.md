@@ -6,7 +6,7 @@
 
 Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz repozytorium Git z Dockerfile, a Deply buduje obraz w izolacji, uruchamia kontener, czeka na health check i dopiero wtedy kieruje do niego ruch.
 
-> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e, ale nie ma jeszcze installera ani HTTPS. Nie używaj go na produkcji.
+> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e, ale nie ma jeszcze installera. Nie używaj go na produkcji.
 
 ## Co już działa
 
@@ -21,18 +21,19 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 - Zatrzymywanie, uruchamianie i restart aplikacji
 - Zmienne środowiskowe i zaszyfrowane sekrety, których nie da się odczytać z powrotem
 - Logi aplikacji na żywo z wyszukiwaniem i poziomami, z zamaskowanymi sekretami
+- Własne domeny ze sprawdzaniem DNS i automatycznymi certyfikatami HTTPS
 - CPU i pamięć każdej aplikacji z ostatniej godziny oraz zużycie serwera
 - Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie
 
 ## Czego jeszcze nie ma
 
-Prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
+Prywatne repozytoria, webhooki, bazy danych, usuwanie aplikacji oraz installer.
 
 ## Uruchomienie lokalne
 
 Potrzebujesz Rusta, Node.js 22 lub nowszego, Dockera i `openssl`. Na Ubuntu `scripts/setup-rootless-docker.sh` zastępuje systemową usługę Dockera wersją rootless, więc nie uruchamiaj go na maszynie, na której działają już kontenery.
 
-1. Skopiuj `.env.example` do `.env`. Wpisz to samo hasło w `DEPLY_POSTGRES_PASSWORD` i `DATABASE_URL`. Dobre hasło wygeneruje `openssl rand -hex 24`. Klucz szyfrujący sekrety powstaje przy pierwszym starcie w `~/.local/state/deply/secret.key` albo w `DEPLY_SECRET_KEY_FILE`. Trzymaj jego kopię razem z kopią bazy: bez niego Deply się nie uruchomi.
+1. Skopiuj `.env.example` do `.env`. Wpisz to samo hasło w `DEPLY_POSTGRES_PASSWORD` i `DATABASE_URL`. Dobre hasło wygeneruje `openssl rand -hex 24`. Klucz szyfrujący sekrety powstaje przy pierwszym starcie w `~/.local/state/deply/secret.key` albo w `DEPLY_SECRET_KEY_FILE`. Trzymaj jego kopię razem z kopią bazy: bez niego Deply się nie uruchomi. Aby używać domen, ustaw `DEPLY_SERVER_ADDRESS` na publiczny adres IPv4 serwera; Deply zacznie wtedy słuchać na portach 80 i 443.
 2. Ustaw `DEPLY_DOCKER_SOCKET`, na przykład na `/run/user/1000/docker.sock`. Docker Desktop nie jest rootless, więc na komputerze deweloperskim ustaw też `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
 3. Zbuduj panel, a potem uruchom PostgreSQL i serwer:
 

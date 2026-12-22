@@ -59,6 +59,12 @@ Variables are stored as text and secrets are encrypted with XChaCha20-Poly1305. 
 
 Values are given to the container when it starts, never to the build. After a change, the panel offers a restart. Every line an application prints is masked before it leaves the runtime: values that were secret when the container started and have at least 6 characters are replaced.
 
+## Domains
+
+A new domain waits until every address in its DNS is the address of this server. Only then does Caddy learn about it and ask Let's Encrypt for a certificate, so a mistyped or foreign domain never uses up the limits. Deply checks DNS every minute and confirms the certificate by connecting to Caddy and verifying it like a browser would.
+
+Local addresses and health check routes are served on a separate loopback port and cannot be reached through ports 80 and 443. The panel stays on a loopback address; open it through an SSH tunnel.
+
 ## Live events
 
 `/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
@@ -88,6 +94,7 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Live updates | WebSocket | One channel for statuses and logs |
 | Metrics | Last hour in memory | No constant writes to the database |
 | Secret key | A separate file readable only by Deply | A stolen database copy is useless without it |
+| Ports 80 and 443 | `ip_unprivileged_port_start=80` set by the setup script | Works with rootless Docker without firewall rules |
 | License | AGPL-3.0-only | Hosted modifications stay open |
 | Changes | Pull requests to a protected `main` | Nothing lands without green CI |
 

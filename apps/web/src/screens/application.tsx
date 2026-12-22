@@ -119,6 +119,7 @@ function ApplicationHeader({ application, status, deployments }: ApplicationCont
         <NavLink to={`${base}/deployments`}>{texts.tabs.deployments}</NavLink>
         <NavLink to={`${base}/logs`}>{texts.tabs.logs}</NavLink>
         <NavLink to={`${base}/environment`}>{texts.tabs.environment}</NavLink>
+        <NavLink to={`${base}/domains`}>{texts.tabs.domains}</NavLink>
         <NavLink to={`${base}/settings`}>{texts.tabs.settings}</NavLink>
       </nav>
     </header>

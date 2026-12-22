@@ -2,7 +2,7 @@ mod docker;
 mod lines;
 mod secrets;
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, net::IpAddr, path::PathBuf};
 
 use async_trait::async_trait;
 use deply_core::{ApplicationId, CommitSha, DeploymentId, Failure, ResourceLimits};
@@ -77,8 +77,13 @@ pub struct ServiceContainer {
     pub command: Vec<String>,
     pub volumes: HashMap<&'static str, &'static str>,
     pub capabilities: Vec<String>,
+    pub ports: Vec<PublishedPort>,
+}
+
+pub struct PublishedPort {
+    pub address: IpAddr,
+    pub port: u16,
     pub container_port: u16,
-    pub local_port: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

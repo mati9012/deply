@@ -51,7 +51,7 @@ function Traffic({ application, deployments }: ApplicationContext) {
           ) : (
             <span className="traffic-name">{application.hostname}</span>
           )}
-          <span className="small muted">{texts.localAddress}</span>
+          <span className="small muted">{application.domain ? texts.secureAddress : texts.localAddress}</span>
         </div>
         <div aria-hidden="true" className="traffic-line" data-active={isServing} />
         <div className="traffic-version" data-active={isServing}>

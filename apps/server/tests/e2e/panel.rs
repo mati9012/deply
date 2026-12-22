@@ -41,12 +41,27 @@ async fn panel_files_are_served_with_a_strict_policy() -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn owner_manages_applications_in_the_browser() -> Result<()> {
     let stack = Stack::start().await?;
+    let git = format!("{}-git", stack.instance);
+    let code = stack.setup_code().await?;
+    run_browser_test(
+        &stack,
+        "panel",
+        &[("DEPLY_E2E_CODE", &code), ("DEPLY_E2E_GIT", &git)],
+    )
+    .await
+}
+
+pub async fn run_browser_test(
+    stack: &Stack,
+    name: &str,
+    environment: &[(&str, &str)],
+) -> Result<()> {
     let status = Command::new("npm")
-        .args(["run", "e2e"])
+        .args(["run", "e2e", "--", &format!("{name}.spec.ts")])
+        .arg(format!("--output=test-results/{name}"))
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../web"))
         .env("DEPLY_E2E_URL", stack.url(""))
-        .env("DEPLY_E2E_CODE", stack.setup_code().await?)
-        .env("DEPLY_E2E_GIT", format!("{}-git", stack.instance))
+        .envs(environment.iter().copied())
         .status()
         .await?;
     ensure!(status.success(), "the browser test failed");

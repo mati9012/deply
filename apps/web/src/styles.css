@@ -107,6 +107,10 @@ a.muted {
   color: var(--good);
 }
 
+.tone-warning {
+  color: var(--warning);
+}
+
 .tone-bad {
   color: var(--bad);
 }
@@ -1104,6 +1108,70 @@ input::placeholder {
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.domain-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.domain-form .field {
+  flex: 1 1 260px;
+}
+
+.domain-form .button {
+  height: 44px;
+  margin-top: 27px;
+}
+
+.domain {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 24px;
+}
+
+.domain h2 {
+  overflow-wrap: anywhere;
+}
+
+.domain .steps {
+  flex: none;
+  margin: 0;
+}
+
+.domain .steps li {
+  height: auto;
+  min-height: 44px;
+}
+
+.domain .steps li > :last-child {
+  flex: 1;
+}
+
+.dns-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 32px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: var(--sidebar);
+}
+
+.dns-record > :nth-child(3) {
+  flex: 1 0 auto;
+}
+
+.dns-record dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.dns-record dd {
+  overflow-wrap: anywhere;
 }
 
 .log-filters {

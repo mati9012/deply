@@ -1,22 +1,27 @@
 mod control;
+mod domains;
 mod environment;
 mod events;
 mod log;
 mod log_stream;
+mod routing;
 
 use std::{sync::Arc, time::Duration};
 
 use deply_core::{ApplicationId, DeploymentId, DeploymentStatus, Failure};
 use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError, LiveApplication};
 use deply_git::GitHub;
-use deply_proxy::{Proxy, Route, candidate_hostname};
+use deply_proxy::{Proxy, candidate_hostname};
 use deply_runtime::{ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState};
 use deply_secrets::SecretKey;
+use routing::Candidate;
+use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep};
 
 use log::DeploymentLog;
 
 pub use control::{ApplicationAction, ControlError};
+pub use domains::Resolver;
 use environment::Environment;
 pub use environment::EnvironmentError;
 pub use events::{Event, Events};
@@ -36,6 +41,8 @@ pub struct DeploymentEngine {
     proxy: Proxy,
     events: Events,
     secret_key: SecretKey,
+    resolver: Resolver,
+    candidate: Mutex<Option<Candidate>>,
 }
 
 impl DeploymentEngine {
@@ -47,6 +54,7 @@ impl DeploymentEngine {
         proxy: Proxy,
         events: Events,
         secret_key: SecretKey,
+        resolver: Resolver,
     ) -> Self {
         Self {
             database,
@@ -55,6 +63,8 @@ impl DeploymentEngine {
             proxy,
             events,
             secret_key,
+            resolver,
+            candidate: Mutex::new(None),
         }
     }
 
@@ -73,8 +83,7 @@ impl DeploymentEngine {
                 tracing::error!(application = %live.application.id, ?error, "application was not restored");
             }
         }
-        self.proxy.apply(&self.live_routes().await?).await?;
-        Ok(())
+        self.refresh_routes().await
     }
 
     pub async fn run(&self) {
@@ -309,10 +318,10 @@ impl DeploymentEngine {
         id: DeploymentId,
         log: &DeploymentLog,
     ) -> Result<(), Failure> {
-        let mut routes = self.live_routes().await.map_err(storage_failure)?;
         let hostname = candidate_hostname(id);
-        routes.push(self.route(hostname.clone(), id, application.port));
-        self.proxy.apply(&routes).await?;
+        self.route_candidate(application, id, false)
+            .await
+            .map_err(routing_failure)?;
 
         let deadline = Instant::now() + HEALTH_DEADLINE;
         let failure = loop {
@@ -355,15 +364,17 @@ impl DeploymentEngine {
         application: &ApplicationRecord,
         id: DeploymentId,
     ) -> Result<(), Failure> {
-        let hostname = application.hostname();
-        let mut routes = self.live_routes().await.map_err(storage_failure)?;
-        routes.retain(|route| route.hostname != hostname);
-        routes.push(self.route(hostname, id, application.port));
-        self.proxy.apply(&routes).await?;
+        self.route_candidate(application, id, true)
+            .await
+            .map_err(routing_failure)?;
         self.database
             .promote_deployment(application.id, id)
             .await
-            .map_err(storage_failure)
+            .map_err(storage_failure)?;
+        if let Err(error) = self.forget_candidate().await {
+            tracing::error!(deployment = %id, ?error, "the health check route was not removed");
+        }
+        Ok(())
     }
 
     async fn retire(&self, previous: Option<DeploymentId>, log: &DeploymentLog) {
@@ -380,36 +391,13 @@ impl DeploymentEngine {
     async fn discard_candidate(&self, id: DeploymentId) {
         let discarded: Result<(), ControlError> = async {
             self.runtime.remove_build(id).await?;
-            self.proxy.apply(&self.live_routes().await?).await?;
+            self.forget_candidate().await?;
             self.runtime.remove_application(id).await?;
             Ok(())
         }
         .await;
         if let Err(error) = discarded {
             tracing::error!(deployment = %id, ?error, "failed version was not removed");
-        }
-    }
-
-    async fn live_routes(&self) -> Result<Vec<Route>, DatabaseError> {
-        Ok(self
-            .database
-            .list_live_applications()
-            .await?
-            .iter()
-            .map(|live| {
-                self.route(
-                    live.application.hostname(),
-                    live.deployment_id,
-                    live.live_port,
-                )
-            })
-            .collect())
-    }
-
-    fn route(&self, hostname: String, id: DeploymentId, port: i32) -> Route {
-        Route {
-            hostname,
-            upstream: format!("{}:{port}", self.runtime.application_host(id)),
         }
     }
 
@@ -460,6 +448,14 @@ fn environment_failure(error: EnvironmentError) -> Failure {
             "secrets_unreadable",
             "The secrets could not be decrypted with the key of this server.",
         ),
+    }
+}
+
+fn routing_failure(error: ControlError) -> Failure {
+    match error {
+        ControlError::Runtime(error) => error.into(),
+        ControlError::Database(error) => storage_failure(error),
+        ControlError::Environment(error) => environment_failure(error),
     }
 }
 

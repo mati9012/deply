@@ -400,11 +400,35 @@ impl ContainerRuntime for DockerRuntime {
 
     async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError> {
         let name = self.resource_name(service.name);
+        let port_bindings: HashMap<String, Option<Vec<PortBinding>>> = service
+            .ports
+            .iter()
+            .map(|published| {
+                let binding = PortBinding {
+                    host_ip: Some(published.address.to_string()),
+                    host_port: Some(published.port.to_string()),
+                };
+                (
+                    format!("{}/tcp", published.container_port),
+                    Some(vec![binding]),
+                )
+            })
+            .collect();
+        let ports: Vec<String> = service
+            .ports
+            .iter()
+            .map(|published| {
+                format!(
+                    "{}:{}:{}",
+                    published.address, published.port, published.container_port
+                )
+            })
+            .collect();
         let revision = format!(
             "{}|{}|{}",
             service.image,
             service.command.join(" "),
-            service.local_port
+            ports.join(" ")
         );
         let existing = optional(self.docker.inspect_container(&name, None).await)?;
         if let Some(container) = existing {
@@ -423,12 +447,11 @@ impl ContainerRuntime for DockerRuntime {
         self.ensure_network(&name).await?;
         let mut labels = self.labels(service.name);
         labels.insert(REVISION_LABEL.to_owned(), revision);
-        let port = format!("{}/tcp", service.container_port);
         let body = ContainerCreateBody {
             image: Some(service.image.to_owned()),
             cmd: Some(service.command.clone()),
             labels: Some(labels),
-            exposed_ports: Some(vec![port.clone()]),
+            exposed_ports: Some(port_bindings.keys().cloned().collect()),
             host_config: Some(HostConfig {
                 network_mode: Some(name.clone()),
                 binds: Some(
@@ -438,13 +461,7 @@ impl ContainerRuntime for DockerRuntime {
                         .map(|(volume, path)| format!("{}:{path}", self.resource_name(volume)))
                         .collect(),
                 ),
-                port_bindings: Some(HashMap::from([(
-                    port,
-                    Some(vec![PortBinding {
-                        host_ip: Some("127.0.0.1".to_owned()),
-                        host_port: Some(service.local_port.to_string()),
-                    }]),
-                )])),
+                port_bindings: Some(port_bindings),
                 cap_drop: Some(vec!["ALL".to_owned()]),
                 cap_add: Some(service.capabilities.clone()),
                 security_opt: Some(vec!["no-new-privileges".to_owned()]),

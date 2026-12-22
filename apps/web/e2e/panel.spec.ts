@@ -1,19 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { type Page, expect, test } from "@playwright/test";
-
-const EMAIL = "owner@example.test";
-const PASSWORD = "correct horse battery staple";
-
-function environment(name: string): string {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(`${name} is not set`);
-  }
-  return value;
-}
+import { expect, test } from "@playwright/test";
+import {
+  EMAIL,
+  PASSWORD,
+  collectProblems,
+  environment,
+  expectNoHorizontalOverflow,
+  snapshot,
+} from "./support";
 
 function website(content: string, build = "true"): string {
-  return `FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+  return `FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 RUN ${build} && mkdir /www && echo ok > /www/health && echo ${content} > /www/index.html
 CMD echo ready; echo "warning: token $API_TOKEN"; echo "error: no mail server" >&2; exec httpd -f -p 3000 -h /www
 `;
@@ -24,31 +21,6 @@ function publish(dockerfile: string) {
   execFileSync("docker", ["exec", "--interactive", container, "publish", "user/web", "main"], {
     input: dockerfile,
   });
-}
-
-function collectProblems(page: Page): string[] {
-  const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error" && !message.text().includes("status of 40")) {
-      problems.push(message.text());
-    }
-  });
-  return problems;
-}
-
-async function expectNoHorizontalOverflow(page: Page) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBe(0);
-}
-
-async function snapshot(page: Page, name: string) {
-  const directory = process.env.DEPLY_E2E_SCREENSHOTS;
-  if (directory) {
-    await page.screenshot({ path: `${directory}/${name}.png`, fullPage: true });
-  }
 }
 
 test("the owner sets up the server and manages an application", async ({ page, context }) => {

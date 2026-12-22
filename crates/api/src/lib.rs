@@ -2,6 +2,7 @@ mod applications;
 mod auth;
 mod cookie;
 mod deployments;
+mod domains;
 mod environment;
 mod error;
 mod events;
@@ -17,7 +18,7 @@ use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderName, HeaderValue, StatusCode, header},
     middleware::{from_fn, from_fn_with_state},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use deply_auth::{PasswordHasher, PasswordHashingFailed, RateLimiter};
 use deply_database::Database;
@@ -119,6 +120,10 @@ pub fn router(state: ApiState) -> Router {
             "/apps/{id}/environment/{name}",
             put(environment::set).delete(environment::remove),
         )
+        .route("/apps/{id}/domains", post(domains::add))
+        .route("/domains", get(domains::list))
+        .route("/domains/{id}", delete(domains::remove))
+        .route("/domains/{id}/check", post(domains::check))
         .route("/apps/{id}/deploy", post(deployments::create))
         .route("/apps/{id}/deployments", get(deployments::list))
         .route("/deployments", get(deployments::recent))

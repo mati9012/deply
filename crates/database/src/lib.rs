@@ -2,6 +2,7 @@ mod applications;
 mod audit;
 mod control;
 mod deployments;
+mod domains;
 mod environment;
 mod error;
 mod jobs;
@@ -24,8 +25,8 @@ pub use error::DatabaseError;
 pub use jobs::ClaimedJob;
 pub use records::{
     ApplicationRecord, ApplicationSettings, DeploymentLogRecord, DeploymentRecord,
-    DeploymentStageRecord, DeploymentSummary, EnvironmentEntry, LiveApplication, NewApplication,
-    ProjectRecord, SessionRecord,
+    DeploymentStageRecord, DeploymentSummary, DomainRecord, EnvironmentEntry, LiveApplication,
+    NewApplication, ProjectRecord, SessionRecord,
 };
 pub use sessions::NewSession;
 

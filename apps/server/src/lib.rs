@@ -14,7 +14,9 @@ use deply_runtime::{ContainerRuntime, DockerRuntime};
 use tokio::net::TcpListener;
 
 pub use config::Config;
+pub use deply_deployment::Resolver;
 pub use deply_git::GitHub;
+pub use deply_proxy::{CertificateAuthority, PublicAccess};
 pub use deply_runtime::RuntimeConfig;
 
 pub async fn serve(
@@ -37,9 +39,10 @@ pub async fn serve(
         database.clone(),
         config.github,
         Arc::clone(&runtime),
-        Proxy::new(runtime, config.proxy_port)?,
+        Proxy::new(runtime, config.proxy_port, config.public_access)?,
         events.clone(),
         secret_key,
+        config.resolver,
     ));
     engine.recover().await?;
     let application = router(ApiState::new(
@@ -59,6 +62,7 @@ pub async fn serve(
     tokio::select! {
         result = server => result.context("the HTTP server stopped"),
         () = engine.run() => Ok(()),
+        () = engine.watch_domains() => Ok(()),
         () = monitor.run() => Ok(()),
     }
 }

@@ -1,6 +1,6 @@
 use deply_core::{
-    ApplicationId, BranchName, CommitSha, DeploymentId, DeploymentStatus, HealthPath, ProjectId,
-    RepositoryName, ResourceLimits, Slug, UserId, VariableName, Version,
+    ApplicationId, BranchName, CommitSha, DeploymentId, DeploymentStatus, DomainId, DomainName,
+    HealthPath, ProjectId, RepositoryName, ResourceLimits, Slug, UserId, VariableName, Version,
 };
 use serde::Serialize;
 use sqlx::FromRow;
@@ -48,6 +48,7 @@ pub struct ApplicationRecord {
     pub cpu_millis: i32,
     pub live_deployment_id: Option<DeploymentId>,
     pub is_stopped: bool,
+    pub domain: Option<DomainName>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -129,4 +130,22 @@ pub struct EnvironmentEntry {
     pub value: Option<String>,
     pub sealed_value: Option<Vec<u8>>,
     pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct DomainRecord {
+    pub id: DomainId,
+    pub application_id: ApplicationId,
+    pub application_name: Slug,
+    pub project_name: Slug,
+    pub hostname: DomainName,
+    pub found_addresses: Vec<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub checked_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub verified_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub certificate_expires_at: Option<OffsetDateTime>,
 }

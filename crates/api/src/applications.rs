@@ -73,10 +73,16 @@ pub struct ApplicationResponse {
 
 impl ApplicationResponse {
     fn new(application: ApplicationRecord, state: &ApiState) -> Self {
-        let hostname = application.hostname();
+        let (hostname, url) = if let Some(domain) = &application.domain {
+            (domain.to_string(), format!("https://{domain}"))
+        } else {
+            let hostname = application.hostname();
+            let url = format!("http://{hostname}:{}", state.proxy_port);
+            (hostname, url)
+        };
         Self {
-            url: format!("http://{hostname}:{}", state.proxy_port),
             hostname,
+            url,
             application,
         }
     }

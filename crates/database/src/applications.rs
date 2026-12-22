@@ -109,41 +109,35 @@ impl Database {
     }
 
     pub async fn list_all_applications(&self) -> Result<Vec<ApplicationRecord>, DatabaseError> {
-        Ok(sqlx::query_as(
-            "SELECT applications.*, projects.name AS project_name
-             FROM applications JOIN projects ON projects.id = applications.project_id
-             ORDER BY projects.name, applications.name",
+        Ok(
+            sqlx::query_as("SELECT * FROM application_details ORDER BY project_name, name")
+                .fetch_all(&self.pool)
+                .await?,
         )
-        .fetch_all(&self.pool)
-        .await?)
     }
 
     pub async fn list_applications(
         &self,
         project_id: ProjectId,
     ) -> Result<Vec<ApplicationRecord>, DatabaseError> {
-        Ok(sqlx::query_as(
-            "SELECT applications.*, projects.name AS project_name
-             FROM applications JOIN projects ON projects.id = applications.project_id
-             WHERE applications.project_id = $1 ORDER BY applications.name",
+        Ok(
+            sqlx::query_as("SELECT * FROM application_details WHERE project_id = $1 ORDER BY name")
+                .bind(project_id)
+                .fetch_all(&self.pool)
+                .await?,
         )
-        .bind(project_id)
-        .fetch_all(&self.pool)
-        .await?)
     }
 
     pub async fn find_application(
         &self,
         id: ApplicationId,
     ) -> Result<ApplicationRecord, DatabaseError> {
-        Ok(sqlx::query_as(
-            "SELECT applications.*, projects.name AS project_name
-             FROM applications JOIN projects ON projects.id = applications.project_id
-             WHERE applications.id = $1",
+        Ok(
+            sqlx::query_as("SELECT * FROM application_details WHERE id = $1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await?,
         )
-        .bind(id)
-        .fetch_one(&self.pool)
-        .await?)
     }
 
     pub async fn list_live_applications(&self) -> Result<Vec<LiveApplication>, DatabaseError> {
@@ -165,11 +159,9 @@ impl Database {
         only: Option<ApplicationId>,
     ) -> Result<Vec<LiveApplication>, DatabaseError> {
         Ok(sqlx::query_as(
-            "SELECT applications.*, projects.name AS project_name,
-                    deployments.id AS deployment_id, deployments.image_id,
+            "SELECT applications.*, deployments.id AS deployment_id, deployments.image_id,
                     deployments.port AS live_port
-             FROM applications
-             JOIN projects ON projects.id = applications.project_id
+             FROM application_details AS applications
              JOIN deployments ON deployments.id = applications.live_deployment_id
              WHERE deployments.image_id IS NOT NULL AND ($1 IS NULL OR applications.id = $1)
              ORDER BY applications.id",

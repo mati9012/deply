@@ -6,7 +6,7 @@
 
 Deply is a self-hosted deployment platform for your own VPS. Point it at a Git repository with a Dockerfile and it builds the image in a sandbox, starts the container, waits for its health check and only then sends it traffic.
 
-> Deply is in early development. The core works and is tested end to end, but there is no installer or HTTPS yet. Do not run it in production.
+> Deply is in early development. The core works and is tested end to end, but there is no installer yet. Do not run it in production.
 
 ## What works today
 
@@ -21,18 +21,19 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Stopping, starting and restarting applications
 - Environment variables and encrypted secrets that cannot be read back
 - Live application logs with search and levels, secrets masked
+- Your own domains with DNS checks and automatic HTTPS certificates
 - CPU and memory of each application over the last hour, and the usage of the server
 - Recovery of applications and interrupted deployments after a restart
 
 ## Not built yet
 
-Private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
+Private repositories, webhooks, databases, deleting applications, and the installer.
 
 ## Run it locally
 
 You need Rust, Node.js 22 or newer, Docker and `openssl`. On Ubuntu, `scripts/setup-rootless-docker.sh` replaces the system Docker service with rootless Docker, so do not run it on a machine that already hosts containers.
 
-1. Copy `.env.example` to `.env`. Put the same password in `DEPLY_POSTGRES_PASSWORD` and `DATABASE_URL`. `openssl rand -hex 24` makes a good one. The key that encrypts secrets is created on the first start in `~/.local/state/deply/secret.key`, or at `DEPLY_SECRET_KEY_FILE`. Back it up together with the database: without it Deply does not start.
+1. Copy `.env.example` to `.env`. Put the same password in `DEPLY_POSTGRES_PASSWORD` and `DATABASE_URL`. `openssl rand -hex 24` makes a good one. The key that encrypts secrets is created on the first start in `~/.local/state/deply/secret.key`, or at `DEPLY_SECRET_KEY_FILE`. Back it up together with the database: without it Deply does not start. To use domains, set `DEPLY_SERVER_ADDRESS` to the public IPv4 address of the server; Deply then listens on ports 80 and 443.
 2. Set `DEPLY_DOCKER_SOCKET`, for example to `/run/user/1000/docker.sock`. Docker Desktop is not rootless, so on a development machine also set `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
 3. Build the panel, then start PostgreSQL and the server:
 
@@ -83,6 +84,10 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET | `/api/v1/apps/{id}/logs` | Live application logs over WebSocket |
 | GET | `/api/v1/apps/{id}/environment` | Variables, and names of secrets without their values |
 | PUT, DELETE | `/api/v1/apps/{id}/environment/{name}` | Set or remove a variable or a secret |
+| POST | `/api/v1/apps/{id}/domains` | Add a domain |
+| GET | `/api/v1/domains` | Every domain and its state |
+| POST | `/api/v1/domains/{id}/check` | Check DNS and the certificate now |
+| DELETE | `/api/v1/domains/{id}` | Remove a domain |
 | POST | `/api/v1/apps/{id}/deploy` | Deploy, with an optional `Idempotency-Key` |
 | GET | `/api/v1/apps/{id}/deployments` | Deployment history |
 | GET | `/api/v1/deployments` | Recent deployments of every application |

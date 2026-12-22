@@ -1,17 +1,21 @@
-use anyhow::{Context, Result};
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use crate::{
     events::{Socket, next_event, open},
     harness::{Stack, text},
 };
 
+const LINE_DEADLINE: Duration = Duration::from_secs(60);
 const SECRET: &str = "s3cret-value-for-tests";
 
 fn talking_website(version: &str) -> String {
     format!(
-        "FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        "FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 RUN mkdir /www && echo ok > /www/health
 CMD echo started {version}; echo token $TOKEN >&2; \
   (while sleep 1; do echo tick {version}; done) & exec httpd -f -p 3000 -h /www
@@ -21,7 +25,9 @@ CMD echo started {version}; echo token $TOKEN >&2; \
 
 async fn read_until(socket: &mut Socket, wanted: &str) -> Result<Vec<Value>> {
     let mut entries: Vec<Value> = Vec::new();
+    let deadline = Instant::now() + LINE_DEADLINE;
     loop {
+        ensure!(Instant::now() < deadline, "no {wanted:?} in {entries:?}");
         let batch = next_event(socket).await?.context("logs ended")?;
         entries.extend(batch.as_array().context("not a batch")?.iter().cloned());
         if entries.iter().any(|entry| entry["message"] == wanted) {
