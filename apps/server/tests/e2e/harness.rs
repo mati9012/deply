@@ -1,13 +1,14 @@
 use std::{
-    io::Write,
+    io::{ErrorKind, Write},
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU16, Ordering},
     time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use deply::{Config, GitHub, RuntimeConfig, issue_setup_code, serve};
+use deply::{Config, GitHub, PublicAccess, Resolver, RuntimeConfig, issue_setup_code, serve};
 use reqwest::{Client, Method, Response, StatusCode, header};
 use serde_json::{Value, json};
 use tokio::{
@@ -17,10 +18,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const POSTGRES_IMAGE: &str =
-    "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325";
 const GIT_IMAGE: &str = "deply-e2e-git-server";
 const GIT_HOST: &str = "git-server.test";
+const FIRST_EPHEMERAL_PORT: u16 = 32768;
+static NEXT_PORT: AtomicU16 = AtomicU16::new(20000);
 const READY_DEADLINE: Duration = Duration::from_secs(60);
 const DEPLOYMENT_DEADLINE: Duration = Duration::from_secs(180);
 pub const OWNER_EMAIL: &str = "owner@example.test";
@@ -30,6 +31,8 @@ pub struct Stack {
     pub instance: String,
     pub address: SocketAddr,
     pub proxy_port: u16,
+    pub public_access: Option<PublicAccess>,
+    pub resolver: Resolver,
     postgres_port: u16,
     git_port: u16,
     server: Option<JoinHandle<Result<()>>>,
@@ -42,20 +45,25 @@ impl Stack {
         let mut stack = Self {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, free_port().await?)),
             proxy_port: free_port().await?,
+            public_access: None,
+            resolver: Resolver::default(),
             postgres_port: free_port().await?,
             git_port: free_port().await?,
             server: None,
-            client: Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(20))
-                .build()?,
+            client: new_client()?,
             instance,
         };
         stack.start_postgres().await?;
         stack.start_git_server()?;
         stack.start_server().await?;
         Ok(stack)
+    }
+
+    pub fn postgres_image() -> Result<&'static str> {
+        include_str!("../../../../compose.yml")
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("image: "))
+            .context("compose.yml has no PostgreSQL image")
     }
 
     async fn start_postgres(&self) -> Result<()> {
@@ -69,7 +77,7 @@ impl Stack {
             "POSTGRES_PASSWORD=e2e",
             "--publish",
             &format!("127.0.0.1:{}:5432", self.postgres_port),
-            POSTGRES_IMAGE,
+            Self::postgres_image()?,
         ])?;
         let deadline = Instant::now() + READY_DEADLINE;
         while docker(&[
@@ -129,6 +137,10 @@ impl Stack {
             listen: self.address,
             public_url: format!("http://{}", self.address).parse()?,
             proxy_port: self.proxy_port,
+            public_access: self.public_access.clone(),
+            resolver: self.resolver.clone(),
+            secret_key_file: self.secret_key_file(),
+            backup_directory: self.backup_directory(),
             database: format!(
                 "postgres://postgres:e2e@127.0.0.1:{}/postgres",
                 self.postgres_port
@@ -136,6 +148,7 @@ impl Stack {
             .parse()?,
             github: GitHub::new(
                 format!("http://{GIT_HOST}:{}/cgi-bin/git", self.git_port).parse()?,
+                format!("http://{GIT_HOST}:{}/cgi-bin/api", self.git_port).parse()?,
                 Client::builder().no_proxy().resolve(GIT_HOST, git_address),
             )?,
             runtime: RuntimeConfig {
@@ -146,8 +159,16 @@ impl Stack {
         })
     }
 
+    pub fn secret_key_file(&self) -> PathBuf {
+        std::env::temp_dir().join(&self.instance).join("secret.key")
+    }
+
+    pub fn backup_directory(&self) -> PathBuf {
+        std::env::temp_dir().join(&self.instance).join("backups")
+    }
+
     pub async fn start_server(&mut self) -> Result<()> {
-        let listener = TcpListener::bind(self.address).await?;
+        let listener = self.listen().await?;
         let server = tokio::spawn(serve(self.config()?, listener, std::future::pending()));
         let deadline = Instant::now() + READY_DEADLINE;
         loop {
@@ -171,11 +192,25 @@ impl Stack {
         Ok(())
     }
 
-    pub async fn crash_server(&mut self) {
+    async fn listen(&self) -> Result<TcpListener> {
+        let deadline = Instant::now() + READY_DEADLINE;
+        loop {
+            match TcpListener::bind(self.address).await {
+                Err(error) if error.kind() == ErrorKind::AddrInUse && Instant::now() < deadline => {
+                    sleep(Duration::from_millis(100)).await;
+                }
+                result => return Ok(result?),
+            }
+        }
+    }
+
+    pub async fn crash_server(&mut self) -> Result<()> {
         if let Some(server) = self.server.take() {
             server.abort();
             server.await.ok();
         }
+        self.client = new_client()?;
+        Ok(())
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -314,6 +349,7 @@ impl Drop for Stack {
         if let Some(server) = self.server.take() {
             server.abort();
         }
+        std::fs::remove_dir_all(std::env::temp_dir().join(&self.instance)).ok();
         let filter = format!("name={}", self.instance);
         remove_all(
             &["ps", "--all", "--quiet", "--filter", &filter],
@@ -333,6 +369,14 @@ impl Drop for Stack {
             &["rmi", "--force"],
         );
     }
+}
+
+fn new_client() -> Result<Client> {
+    Ok(Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()?)
 }
 
 fn remove_all(list: &[&str], remove: &[&str]) {
@@ -396,18 +440,30 @@ impl Owner<'_> {
     }
 
     pub async fn request_deployment(&self, application_id: &str) -> Result<String> {
-        let response = self
-            .call(
-                Method::POST,
-                &format!("/api/v1/apps/{application_id}/deploy"),
-                None,
-            )
-            .await?;
+        self.start_deployment(&format!("/api/v1/apps/{application_id}/deploy"))
+            .await
+    }
+
+    pub async fn start_deployment(&self, path: &str) -> Result<String> {
+        let response = self.call(Method::POST, path, None).await?;
         ensure!(
             response.status() == StatusCode::ACCEPTED,
             "deployment was not accepted"
         );
         text(&response.json().await?, "id")
+    }
+
+    pub async fn command(&self, path: &str) -> Result<StatusCode> {
+        Ok(self.call(Method::POST, path, None).await?.status())
+    }
+
+    pub async fn publish_application(&self, dockerfile: &str) -> Result<Value> {
+        self.stack.publish("user/web", dockerfile)?;
+        let project = self
+            .create("/api/v1/projects", &json!({ "name": "shop" }))
+            .await?;
+        self.create_application(&text(&project, "id")?, "web", "user/web")
+            .await
     }
 
     pub async fn wait_for_status(&self, deployment_id: &str, wanted: &[&str]) -> Result<Value> {
@@ -475,7 +531,7 @@ pub fn session_cookie(response: &Response) -> Result<String> {
 
 pub fn website(version: &str) -> String {
     format!(
-        "FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        "FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 RUN mkdir /www && echo ok > /www/health && echo {version} > /www/index.html
 CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]
 "
@@ -511,9 +567,12 @@ fn docker_socket() -> Result<PathBuf> {
         .context("the tests need Docker on a Unix socket")
 }
 
-async fn free_port() -> Result<u16> {
-    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await?
-        .local_addr()?
-        .port())
+pub async fn free_port() -> Result<u16> {
+    loop {
+        let port = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
+        ensure!(port < FIRST_EPHEMERAL_PORT, "no free port");
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+            return Ok(port);
+        }
+    }
 }

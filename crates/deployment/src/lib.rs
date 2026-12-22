@@ -1,17 +1,34 @@
+mod backups;
+mod control;
+mod databases;
+mod domains;
+mod environment;
+mod events;
 mod log;
+mod log_stream;
+mod routing;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use deply_core::{DeploymentId, DeploymentStatus, Failure};
-use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError};
+use deply_core::{ApplicationId, DeploymentId, DeploymentStatus, Failure};
+use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError, LiveApplication};
 use deply_git::GitHub;
-use deply_proxy::{Proxy, Route, candidate_hostname};
-use deply_runtime::{
-    ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState, RuntimeError,
-};
+use deply_proxy::{Proxy, candidate_hostname};
+use deply_runtime::{ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState};
+use deply_secrets::SecretKey;
+use routing::Candidate;
+use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep};
 
 use log::DeploymentLog;
+
+pub use control::{ApplicationAction, ControlError};
+pub use databases::DatabaseState;
+pub use domains::Resolver;
+use environment::Environment;
+pub use environment::EnvironmentError;
+pub use events::{Event, Events};
+pub use log_stream::ApplicationLog;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_ATTEMPTS: i32 = 3;
@@ -20,12 +37,9 @@ const HEALTH_DEADLINE: Duration = Duration::from_secs(60);
 const HEALTH_INTERVAL: Duration = Duration::from_secs(1);
 const DRAIN_PERIOD: Duration = Duration::from_secs(5);
 
-#[derive(Debug, thiserror::Error)]
-pub enum RecoveryError {
-    #[error(transparent)]
-    Database(#[from] DatabaseError),
-    #[error(transparent)]
-    Runtime(#[from] RuntimeError),
+pub struct Vault {
+    pub secret_key: SecretKey,
+    pub backup_directory: PathBuf,
 }
 
 pub struct DeploymentEngine {
@@ -33,6 +47,11 @@ pub struct DeploymentEngine {
     github: GitHub,
     runtime: Arc<dyn ContainerRuntime>,
     proxy: Proxy,
+    events: Events,
+    secret_key: SecretKey,
+    resolver: Resolver,
+    backup_directory: PathBuf,
+    candidate: Mutex<Option<Candidate>>,
 }
 
 impl DeploymentEngine {
@@ -42,34 +61,40 @@ impl DeploymentEngine {
         github: GitHub,
         runtime: Arc<dyn ContainerRuntime>,
         proxy: Proxy,
+        events: Events,
+        vault: Vault,
+        resolver: Resolver,
     ) -> Self {
         Self {
             database,
             github,
             runtime,
             proxy,
+            events,
+            secret_key: vault.secret_key,
+            resolver,
+            backup_directory: vault.backup_directory,
+            candidate: Mutex::new(None),
         }
     }
 
-    pub async fn recover(&self) -> Result<(), RecoveryError> {
+    pub async fn recover(&self) -> Result<(), ControlError> {
         self.runtime.prepare().await?;
         self.proxy.start().await?;
         let requeued = self.database.requeue_interrupted_jobs().await?;
         if requeued > 0 {
             tracing::warn!(requeued, "resuming interrupted deployments");
         }
+        self.recover_databases().await?;
         let live = self.database.list_live_applications().await?;
         let live_ids: Vec<DeploymentId> = live.iter().map(|live| live.deployment_id).collect();
         self.runtime.remove_leftovers(&live_ids).await?;
-        for live in &live {
-            let container =
-                container_for(&live.application, live.deployment_id, live.image_id.clone());
-            if let Err(error) = self.restore(&container).await {
+        for live in live.iter().filter(|live| !live.application.is_stopped) {
+            if let Err(error) = self.restore(live).await {
                 tracing::error!(application = %live.application.id, ?error, "application was not restored");
             }
         }
-        self.proxy.apply(&self.live_routes().await?).await?;
-        Ok(())
+        self.refresh_routes().await
     }
 
     pub async fn run(&self) {
@@ -85,25 +110,53 @@ impl DeploymentEngine {
         }
     }
 
-    async fn restore(&self, container: &ApplicationContainer) -> Result<(), RuntimeError> {
-        let id = container.deployment_id;
-        if self.runtime.application_state(id).await? != ContainerState::Running {
-            self.runtime.start_application(container).await?;
-            self.runtime.keep_application_running(id).await?;
+    async fn restore(&self, live: &LiveApplication) -> Result<(), ControlError> {
+        let status = self.runtime.application_status(live.deployment_id).await?;
+        if status.state == ContainerState::Running {
+            Ok(self.proxy.connect(live.application.id).await?)
+        } else {
+            self.launch(live).await
         }
-        self.proxy.connect(container.application_id).await
+    }
+
+    async fn launch(&self, live: &LiveApplication) -> Result<(), ControlError> {
+        let environment = self.environment(live.application.id).await?;
+        self.runtime
+            .start_application(&container_for(
+                &live.application,
+                live.deployment_id,
+                live.image_id.clone(),
+                live.live_port,
+                &environment,
+            ))
+            .await?;
+        self.database
+            .save_environment_revision(live.deployment_id, environment.revision)
+            .await?;
+        self.runtime
+            .keep_application_running(live.deployment_id)
+            .await?;
+        self.proxy.connect(live.application.id).await?;
+        Ok(())
+    }
+
+    async fn environment(&self, id: ApplicationId) -> Result<Environment, EnvironmentError> {
+        Environment::load(&self.database, &self.secret_key, id).await
     }
 
     async fn process(&self, job: ClaimedJob) {
         let id = job.deployment_id;
-        let log = DeploymentLog::open(self.database.clone(), id);
+        let log = DeploymentLog::open(self.database.clone(), self.events.clone(), id);
         let outcome = if job.attempts > MAX_ATTEMPTS {
             Err(Failure::permanent(
                 "too_many_attempts",
                 "The deployment was interrupted too many times.",
             ))
         } else {
-            self.deploy(&job, &log).await
+            tokio::select! {
+                result = self.deploy(&job, &log) => result,
+                failure = self.cancellation(id) => Err(failure),
+            }
         };
         let recorded = match outcome {
             Ok(()) => {
@@ -111,15 +164,24 @@ impl DeploymentEngine {
                 Ok(())
             }
             Err(failure) => {
-                log.write(&failure.message).await;
+                let is_cancelled = self
+                    .database
+                    .is_cancel_requested(id)
+                    .await
+                    .unwrap_or_default();
                 self.discard_candidate(id).await;
-                if failure.is_transient && job.attempts < MAX_ATTEMPTS {
+                if is_cancelled {
+                    log.write("The deployment was cancelled.").await;
+                    self.database.cancel_deployment(id).await
+                } else if failure.is_transient && job.attempts < MAX_ATTEMPTS {
+                    log.write(&failure.message).await;
                     log.write("Trying again shortly.").await;
                     let delay = RETRY_DELAY * job.attempts.unsigned_abs();
                     self.database
                         .requeue_deployment(id, delay, &failure.message)
                         .await
                 } else {
+                    log.write(&failure.message).await;
                     self.database.fail_deployment(id, &failure).await
                 }
             }
@@ -128,26 +190,113 @@ impl DeploymentEngine {
             tracing::error!(deployment = %id, ?error, "could not record the deployment result");
         }
         log.close().await;
+        self.events.publish(Event::DeploymentChanged {
+            application_id: job.application_id,
+            deployment_id: id,
+        });
+    }
+
+    async fn cancellation(&self, id: DeploymentId) -> Failure {
+        while !self
+            .database
+            .is_cancel_requested(id)
+            .await
+            .unwrap_or_default()
+        {
+            sleep(POLL_INTERVAL).await;
+        }
+        Failure::permanent("cancelled", "The deployment was cancelled.")
     }
 
     async fn deploy(&self, job: &ClaimedJob, log: &DeploymentLog) -> Result<(), Failure> {
         use DeploymentStatus::{
-            Building, Built, HealthChecking, Preparing, Queued, Starting, SwitchingTraffic,
+            Built, HealthChecking, Preparing, Queued, Starting, SwitchingTraffic,
         };
         let id = job.deployment_id;
-        let application = self
+        let mut application = self
             .database
             .find_application(job.application_id)
             .await
             .map_err(storage_failure)?;
 
-        self.advance(id, Queued, Preparing).await?;
+        self.advance(&application, id, Queued, Preparing).await?;
+        let deployment = self
+            .database
+            .find_deployment(id)
+            .await
+            .map_err(storage_failure)?;
+        application.port = deployment.port;
+        application.health_path = deployment.health_path;
+        let image_id = match deployment.image_id.filter(|_| deployment.is_restore) {
+            Some(image_id) => {
+                log.write(&format!("Restoring {}.", deployment.version))
+                    .await;
+                self.advance(&application, id, Preparing, Starting).await?;
+                image_id
+            }
+            None => {
+                let image_id = self.build(&application, id, log).await?;
+                self.advance(&application, id, Built, Starting).await?;
+                image_id
+            }
+        };
+
+        log.write("Starting the new version.").await;
+        let environment = self
+            .environment(application.id)
+            .await
+            .map_err(environment_failure)?;
+        self.runtime
+            .start_application(&container_for(
+                &application,
+                id,
+                image_id,
+                application.port,
+                &environment,
+            ))
+            .await?;
+        self.database
+            .save_environment_revision(id, environment.revision)
+            .await
+            .map_err(storage_failure)?;
+        self.proxy.connect(application.id).await?;
+
+        self.advance(&application, id, Starting, HealthChecking)
+            .await?;
+        log.write(&format!(
+            "Waiting for {} to respond.",
+            application.health_path
+        ))
+        .await;
+        self.wait_until_healthy(&application, id, log).await?;
+
+        self.advance(&application, id, HealthChecking, SwitchingTraffic)
+            .await?;
+        self.runtime.keep_application_running(id).await?;
+        self.switch_traffic(&application, id).await?;
+        self.changed(&application, id);
+        log.write("Traffic switched to the new version.").await;
+        self.retire(application.live_deployment_id, log).await;
+        Ok(())
+    }
+
+    async fn build(
+        &self,
+        application: &ApplicationRecord,
+        id: DeploymentId,
+        log: &DeploymentLog,
+    ) -> Result<String, Failure> {
+        use DeploymentStatus::{Building, Built, Preparing};
         let commit = self
             .github
             .resolve_commit(&application.repository, &application.branch)
             .await?;
+        let subject = self
+            .github
+            .commit_subject(&application.repository, &commit)
+            .await;
         self.database
-            .save_commit(id, &commit)
+            .save_commit(id, &commit, subject.as_deref())
             .await
             .map_err(storage_failure)?;
         log.write(&format!(
@@ -156,7 +305,7 @@ impl DeploymentEngine {
         ))
         .await;
 
-        self.advance(id, Preparing, Building).await?;
+        self.advance(application, id, Preparing, Building).await?;
         let image_id = self
             .runtime
             .build(BuildRequest {
@@ -170,28 +319,8 @@ impl DeploymentEngine {
             .save_image(id, &image_id)
             .await
             .map_err(storage_failure)?;
-        self.advance(id, Building, Built).await?;
-
-        self.advance(id, Built, Starting).await?;
-        log.write("Starting the new version.").await;
-        self.runtime
-            .start_application(&container_for(&application, id, image_id))
-            .await?;
-        self.proxy.connect(application.id).await?;
-
-        self.advance(id, Starting, HealthChecking).await?;
-        log.write(&format!(
-            "Waiting for {} to respond.",
-            application.health_path
-        ))
-        .await;
-        self.wait_until_healthy(&application, id, log).await?;
-
-        self.advance(id, HealthChecking, SwitchingTraffic).await?;
-        self.runtime.keep_application_running(id).await?;
-        self.switch_traffic(&application, id).await?;
-        self.retire(application.live_deployment_id, log).await;
-        Ok(())
+        self.advance(application, id, Building, Built).await?;
+        Ok(image_id)
     }
 
     async fn wait_until_healthy(
@@ -200,14 +329,16 @@ impl DeploymentEngine {
         id: DeploymentId,
         log: &DeploymentLog,
     ) -> Result<(), Failure> {
-        let mut routes = self.live_routes().await.map_err(storage_failure)?;
         let hostname = candidate_hostname(id);
-        routes.push(self.route(hostname.clone(), id, application.port));
-        self.proxy.apply(&routes).await?;
+        self.route_candidate(application, id, false)
+            .await
+            .map_err(routing_failure)?;
 
         let deadline = Instant::now() + HEALTH_DEADLINE;
         let failure = loop {
-            if let ContainerState::Exited { code } = self.runtime.application_state(id).await? {
+            if let ContainerState::Exited { code } =
+                self.runtime.application_status(id).await?.state
+            {
                 break Failure::permanent(
                     "application_exited",
                     format!("The application stopped with exit code {code} before it was ready."),
@@ -234,7 +365,7 @@ impl DeploymentEngine {
             sleep(HEALTH_INTERVAL).await;
         };
         for line in self.runtime.application_logs(id).await? {
-            log.write(&format!("app | {line}")).await;
+            log.write(&format!("app | {}", line.message)).await;
         }
         Err(failure)
     }
@@ -244,15 +375,17 @@ impl DeploymentEngine {
         application: &ApplicationRecord,
         id: DeploymentId,
     ) -> Result<(), Failure> {
-        let hostname = application.hostname();
-        let mut routes = self.live_routes().await.map_err(storage_failure)?;
-        routes.retain(|route| route.hostname != hostname);
-        routes.push(self.route(hostname, id, application.port));
-        self.proxy.apply(&routes).await?;
+        self.route_candidate(application, id, true)
+            .await
+            .map_err(routing_failure)?;
         self.database
             .promote_deployment(application.id, id)
             .await
-            .map_err(storage_failure)
+            .map_err(storage_failure)?;
+        if let Err(error) = self.forget_candidate().await {
+            tracing::error!(deployment = %id, ?error, "the health check route was not removed");
+        }
+        Ok(())
     }
 
     async fn retire(&self, previous: Option<DeploymentId>, log: &DeploymentLog) {
@@ -267,8 +400,9 @@ impl DeploymentEngine {
     }
 
     async fn discard_candidate(&self, id: DeploymentId) {
-        let discarded: Result<(), RecoveryError> = async {
-            self.proxy.apply(&self.live_routes().await?).await?;
+        let discarded: Result<(), ControlError> = async {
+            self.runtime.remove_build(id).await?;
+            self.forget_candidate().await?;
             self.runtime.remove_application(id).await?;
             Ok(())
         }
@@ -278,31 +412,16 @@ impl DeploymentEngine {
         }
     }
 
-    async fn live_routes(&self) -> Result<Vec<Route>, DatabaseError> {
-        Ok(self
-            .database
-            .list_live_applications()
-            .await?
-            .iter()
-            .map(|live| {
-                self.route(
-                    live.application.hostname(),
-                    live.deployment_id,
-                    live.application.port,
-                )
-            })
-            .collect())
-    }
-
-    fn route(&self, hostname: String, id: DeploymentId, port: i32) -> Route {
-        Route {
-            hostname,
-            upstream: format!("{}:{port}", self.runtime.application_host(id)),
-        }
+    fn changed(&self, application: &ApplicationRecord, id: DeploymentId) {
+        self.events.publish(Event::DeploymentChanged {
+            application_id: application.id,
+            deployment_id: id,
+        });
     }
 
     async fn advance(
         &self,
+        application: &ApplicationRecord,
         id: DeploymentId,
         from: DeploymentStatus,
         to: DeploymentStatus,
@@ -310,7 +429,9 @@ impl DeploymentEngine {
         self.database
             .advance_deployment(id, from, to)
             .await
-            .map_err(storage_failure)
+            .map_err(storage_failure)?;
+        self.changed(application, id);
+        Ok(())
     }
 }
 
@@ -318,13 +439,34 @@ fn container_for(
     application: &ApplicationRecord,
     deployment_id: DeploymentId,
     image_id: String,
+    port: i32,
+    environment: &Environment,
 ) -> ApplicationContainer {
     ApplicationContainer {
         deployment_id,
         application_id: application.id,
         image_id,
-        port: application.port,
+        port,
+        environment: environment.variables.clone(),
         limits: application.limits(),
+    }
+}
+
+fn environment_failure(error: EnvironmentError) -> Failure {
+    match error {
+        EnvironmentError::Database(error) => storage_failure(error),
+        EnvironmentError::Sealing(_) => Failure::permanent(
+            "secrets_unreadable",
+            "The secrets could not be decrypted with the key of this server.",
+        ),
+    }
+}
+
+fn routing_failure(error: ControlError) -> Failure {
+    match error {
+        ControlError::Runtime(error) => error.into(),
+        ControlError::Database(error) => storage_failure(error),
+        ControlError::Environment(error) => environment_failure(error),
     }
 }
 

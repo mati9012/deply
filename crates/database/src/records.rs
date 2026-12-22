@@ -1,6 +1,7 @@
 use deply_core::{
-    ApplicationId, BranchName, CommitSha, DeploymentId, DeploymentStatus, HealthPath, ProjectId,
-    RepositoryName, ResourceLimits, Slug, UserId,
+    ApplicationId, BackupId, BranchName, CommitSha, DatabaseId, DeploymentId, DeploymentStatus,
+    DomainId, DomainName, HealthPath, ProjectId, RepositoryName, ResourceLimits, Slug, UserId,
+    VariableName, Version,
 };
 use serde::Serialize;
 use sqlx::FromRow;
@@ -23,6 +24,10 @@ pub struct ProjectRecord {
 pub struct NewApplication {
     pub project_id: ProjectId,
     pub name: Slug,
+    pub settings: ApplicationSettings,
+}
+
+pub struct ApplicationSettings {
     pub repository: RepositoryName,
     pub branch: BranchName,
     pub port: u16,
@@ -43,6 +48,10 @@ pub struct ApplicationRecord {
     pub memory_mb: i32,
     pub cpu_millis: i32,
     pub live_deployment_id: Option<DeploymentId>,
+    pub is_stopped: bool,
+    pub domain: Option<DomainName>,
+    pub database_id: Option<DatabaseId>,
+    pub database_name: Option<Slug>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -68,16 +77,24 @@ pub struct LiveApplication {
     pub application: ApplicationRecord,
     pub deployment_id: DeploymentId,
     pub image_id: String,
+    pub live_port: i32,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Clone, Debug, Serialize, FromRow)]
 pub struct DeploymentRecord {
     pub id: DeploymentId,
     pub application_id: ApplicationId,
     pub number: i32,
+    pub version: Version,
+    pub replaces_version: Option<Version>,
+    pub is_restore: bool,
+    pub port: i32,
+    pub health_path: HealthPath,
     pub status: DeploymentStatus,
     pub commit_sha: Option<CommitSha>,
+    pub commit_message: Option<String>,
     pub image_id: Option<String>,
+    pub failed_stage: Option<DeploymentStatus>,
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -87,9 +104,87 @@ pub struct DeploymentRecord {
 }
 
 #[derive(Debug, Serialize, FromRow)]
+pub struct DeploymentSummary {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub deployment: DeploymentRecord,
+    pub application_name: String,
+    pub project_name: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct DeploymentStageRecord {
+    pub status: DeploymentStatus,
+    #[serde(with = "time::serde::rfc3339")]
+    pub started_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
 pub struct DeploymentLogRecord {
     pub id: i64,
     pub message: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+
+#[derive(FromRow)]
+pub struct EnvironmentEntry {
+    pub name: VariableName,
+    pub value: Option<String>,
+    pub sealed_value: Option<Vec<u8>>,
+    pub database_name: Option<Slug>,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct DomainRecord {
+    pub id: DomainId,
+    pub application_id: ApplicationId,
+    pub application_name: Slug,
+    pub project_name: Slug,
+    pub hostname: DomainName,
+    pub found_addresses: Vec<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub checked_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub verified_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub certificate_expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct DatabaseRecord {
+    pub id: DatabaseId,
+    pub project_id: ProjectId,
+    pub project_name: Slug,
+    pub name: Slug,
+    pub restoring_backup_id: Option<BackupId>,
+    pub is_restore_failed: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub ready_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "TEXT", rename_all = "snake_case")]
+pub enum BackupKind {
+    Daily,
+    Manual,
+    BeforeRestore,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct BackupRecord {
+    pub id: BackupId,
+    pub database_id: DatabaseId,
+    pub kind: BackupKind,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub finished_at: Option<OffsetDateTime>,
+    pub size_bytes: Option<i64>,
 }

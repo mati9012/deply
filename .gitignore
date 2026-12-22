@@ -3,3 +3,6 @@
 .DS_Store
 .idea/
 .vscode/
+node_modules/
+/apps/web/dist/
+/apps/web/test-results/

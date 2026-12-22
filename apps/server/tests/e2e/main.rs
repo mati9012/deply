@@ -1,5 +1,12 @@
 mod access;
+mod control;
+mod databases;
 mod deployments;
+mod domains;
+mod environment;
+mod events;
 mod failures;
 mod harness;
+mod logs;
+mod panel;
 mod recovery;

@@ -1,0 +1,263 @@
+use std::{collections::HashMap, net::SocketAddr, num::NonZeroU16, sync::Arc};
+
+use axum::{
+    Extension, Json,
+    extract::{ConnectInfo, State},
+    http::StatusCode,
+};
+use deply_core::{
+    ApplicationId, BranchName, HealthPath, InvalidValue, ProjectId, RepositoryName, ResourceLimits,
+    Slug, Version,
+};
+use deply_database::{
+    ApplicationRecord, ApplicationSettings, DeploymentRecord, NewApplication, SessionRecord,
+};
+use deply_deployment::ApplicationAction;
+use deply_monitoring::{ApplicationStatus, Sample};
+use futures_util::future::try_join_all;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ApiState,
+    error::ApiError,
+    extract::{JsonBody, PathId},
+};
+
+const DEFAULT_MEMORY_MB: i32 = 1024;
+const DEFAULT_CPU_MILLIS: i32 = 1000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplicationRequest {
+    name: Slug,
+    repository: RepositoryName,
+    branch: BranchName,
+    port: NonZeroU16,
+    health_path: HealthPath,
+    memory_mb: Option<i32>,
+    cpu_millis: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsRequest {
+    repository: RepositoryName,
+    branch: BranchName,
+    port: NonZeroU16,
+    health_path: HealthPath,
+    memory_mb: i32,
+    cpu_millis: i32,
+}
+
+impl TryFrom<SettingsRequest> for ApplicationSettings {
+    type Error = InvalidValue;
+
+    fn try_from(request: SettingsRequest) -> Result<Self, Self::Error> {
+        Ok(Self {
+            repository: request.repository,
+            branch: request.branch,
+            port: request.port.get(),
+            health_path: request.health_path,
+            limits: ResourceLimits::new(request.memory_mb, request.cpu_millis)?,
+        })
+    }
+}
+
+#[derive(Serialize)]
+pub struct ApplicationResponse {
+    hostname: String,
+    url: String,
+    #[serde(flatten)]
+    application: ApplicationRecord,
+}
+
+impl ApplicationResponse {
+    fn new(application: ApplicationRecord, state: &ApiState) -> Self {
+        let (hostname, url) = if let Some(domain) = &application.domain {
+            (domain.to_string(), format!("https://{domain}"))
+        } else {
+            let hostname = application.hostname();
+            let url = format!("http://{hostname}:{}", state.proxy_port);
+            (hostname, url)
+        };
+        Self {
+            hostname,
+            url,
+            application,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ApplicationSummary {
+    #[serde(flatten)]
+    application: ApplicationResponse,
+    status: ApplicationStatus,
+    usage: Option<Sample>,
+    live_version: Option<Version>,
+    latest_deployment: Option<DeploymentRecord>,
+}
+
+pub async fn list(
+    State(state): State<ApiState>,
+    PathId(project_id): PathId<ProjectId>,
+) -> Result<Json<Vec<ApplicationResponse>>, ApiError> {
+    let applications = state.database.list_applications(project_id).await?;
+    Ok(Json(
+        applications
+            .into_iter()
+            .map(|application| ApplicationResponse::new(application, &state))
+            .collect(),
+    ))
+}
+
+pub async fn summarize(
+    State(state): State<ApiState>,
+) -> Result<Json<Vec<ApplicationSummary>>, ApiError> {
+    let mut latest: HashMap<ApplicationId, DeploymentRecord> = state
+        .database
+        .list_latest_deployments()
+        .await?
+        .into_iter()
+        .map(|deployment| (deployment.application_id, deployment))
+        .collect();
+    let mut live_versions: HashMap<ApplicationId, Version> = state
+        .database
+        .list_live_versions()
+        .await?
+        .into_iter()
+        .collect();
+    let applications = state.database.list_all_applications().await?;
+    let statuses = try_join_all(
+        applications
+            .iter()
+            .map(|application| state.monitor.status(application)),
+    )
+    .await?;
+    Ok(Json(
+        applications
+            .into_iter()
+            .zip(statuses)
+            .map(|(application, status)| ApplicationSummary {
+                status,
+                usage: state.monitor.samples(application.id.0).pop(),
+                latest_deployment: latest.remove(&application.id),
+                live_version: live_versions.remove(&application.id),
+                application: ApplicationResponse::new(application, &state),
+            })
+            .collect(),
+    ))
+}
+
+pub async fn create(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    PathId(project_id): PathId<ProjectId>,
+    JsonBody(request): JsonBody<ApplicationRequest>,
+) -> Result<(StatusCode, Json<ApplicationResponse>), ApiError> {
+    let application = NewApplication {
+        project_id,
+        name: request.name,
+        settings: SettingsRequest {
+            repository: request.repository,
+            branch: request.branch,
+            port: request.port,
+            health_path: request.health_path,
+            memory_mb: request.memory_mb.unwrap_or(DEFAULT_MEMORY_MB),
+            cpu_millis: request.cpu_millis.unwrap_or(DEFAULT_CPU_MILLIS),
+        }
+        .try_into()?,
+    };
+    let created = state
+        .database
+        .create_application(&application, session.user_id, address.ip())
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ApplicationResponse::new(created, &state)),
+    ))
+}
+
+pub async fn find(
+    State(state): State<ApiState>,
+    PathId(id): PathId<ApplicationId>,
+) -> Result<Json<ApplicationResponse>, ApiError> {
+    let application = state.database.find_application(id).await?;
+    Ok(Json(ApplicationResponse::new(application, &state)))
+}
+
+pub async fn update(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    PathId(id): PathId<ApplicationId>,
+    JsonBody(request): JsonBody<SettingsRequest>,
+) -> Result<Json<ApplicationResponse>, ApiError> {
+    let updated = state
+        .database
+        .update_application(id, &request.try_into()?, session.user_id, address.ip())
+        .await?;
+    Ok(Json(ApplicationResponse::new(updated, &state)))
+}
+
+pub async fn status(
+    State(state): State<ApiState>,
+    PathId(id): PathId<ApplicationId>,
+) -> Result<Json<ApplicationStatus>, ApiError> {
+    let application = state.database.find_application(id).await?;
+    Ok(Json(state.monitor.status(&application).await?))
+}
+
+pub async fn metrics(
+    State(state): State<ApiState>,
+    PathId(id): PathId<ApplicationId>,
+) -> Result<Json<Vec<Sample>>, ApiError> {
+    state.database.find_application(id).await?;
+    Ok(Json(state.monitor.samples(id.0)))
+}
+
+pub async fn start(
+    state: State<ApiState>,
+    address: ConnectInfo<SocketAddr>,
+    session: Extension<SessionRecord>,
+    id: PathId<ApplicationId>,
+) -> Result<StatusCode, ApiError> {
+    control(state, address, session, id, ApplicationAction::Start).await
+}
+
+pub async fn stop(
+    state: State<ApiState>,
+    address: ConnectInfo<SocketAddr>,
+    session: Extension<SessionRecord>,
+    id: PathId<ApplicationId>,
+) -> Result<StatusCode, ApiError> {
+    control(state, address, session, id, ApplicationAction::Stop).await
+}
+
+pub async fn restart(
+    state: State<ApiState>,
+    address: ConnectInfo<SocketAddr>,
+    session: Extension<SessionRecord>,
+    id: PathId<ApplicationId>,
+) -> Result<StatusCode, ApiError> {
+    control(state, address, session, id, ApplicationAction::Restart).await
+}
+
+async fn control(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    PathId(id): PathId<ApplicationId>,
+    action: ApplicationAction,
+) -> Result<StatusCode, ApiError> {
+    let engine = Arc::clone(&state.engine);
+    tokio::spawn(async move {
+        engine
+            .control(id, action, session.user_id, address.ip())
+            .await
+    })
+    .await
+    .map_err(|_| ApiError::Internal)??;
+    Ok(StatusCode::NO_CONTENT)
+}

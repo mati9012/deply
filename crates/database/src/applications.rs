@@ -3,8 +3,8 @@ use std::net::IpAddr;
 use deply_core::{ApplicationId, ProjectId, Slug, UserId};
 
 use crate::{
-    ApplicationRecord, AuditEntry, AuditResult, Database, DatabaseError, LiveApplication,
-    NewApplication, ProjectRecord, audit::insert_audit,
+    ApplicationRecord, ApplicationSettings, AuditEntry, AuditResult, Database, DatabaseError,
+    LiveApplication, NewApplication, ProjectRecord, audit::insert_audit,
 };
 
 impl Database {
@@ -58,12 +58,12 @@ impl Database {
         .bind(id)
         .bind(application.project_id)
         .bind(&application.name)
-        .bind(&application.repository)
-        .bind(&application.branch)
-        .bind(i32::from(application.port))
-        .bind(&application.health_path)
-        .bind(application.limits.memory_mb)
-        .bind(application.limits.cpu_millis)
+        .bind(&application.settings.repository)
+        .bind(&application.settings.branch)
+        .bind(i32::from(application.settings.port))
+        .bind(&application.settings.health_path)
+        .bind(application.settings.limits.memory_mb)
+        .bind(application.settings.limits.cpu_millis)
         .execute(&mut *transaction)
         .await?;
         insert_audit(
@@ -81,44 +81,92 @@ impl Database {
         self.find_application(id).await
     }
 
+    pub async fn update_application(
+        &self,
+        id: ApplicationId,
+        settings: &ApplicationSettings,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<ApplicationRecord, DatabaseError> {
+        let mut lock = self.lock_application(id).await?;
+        sqlx::query(
+            "UPDATE applications
+             SET repository = $2, branch = $3, port = $4, health_path = $5,
+                 memory_mb = $6, cpu_millis = $7
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&settings.repository)
+        .bind(&settings.branch)
+        .bind(i32::from(settings.port))
+        .bind(&settings.health_path)
+        .bind(settings.limits.memory_mb)
+        .bind(settings.limits.cpu_millis)
+        .execute(&mut *lock.transaction)
+        .await?;
+        lock.commit("application.update", user_id, ip).await?;
+        self.find_application(id).await
+    }
+
+    pub async fn list_all_applications(&self) -> Result<Vec<ApplicationRecord>, DatabaseError> {
+        Ok(
+            sqlx::query_as("SELECT * FROM application_details ORDER BY project_name, name")
+                .fetch_all(&self.pool)
+                .await?,
+        )
+    }
+
     pub async fn list_applications(
         &self,
         project_id: ProjectId,
     ) -> Result<Vec<ApplicationRecord>, DatabaseError> {
-        Ok(sqlx::query_as(
-            "SELECT applications.*, projects.name AS project_name
-             FROM applications JOIN projects ON projects.id = applications.project_id
-             WHERE applications.project_id = $1 ORDER BY applications.name",
+        Ok(
+            sqlx::query_as("SELECT * FROM application_details WHERE project_id = $1 ORDER BY name")
+                .bind(project_id)
+                .fetch_all(&self.pool)
+                .await?,
         )
-        .bind(project_id)
-        .fetch_all(&self.pool)
-        .await?)
     }
 
     pub async fn find_application(
         &self,
         id: ApplicationId,
     ) -> Result<ApplicationRecord, DatabaseError> {
-        Ok(sqlx::query_as(
-            "SELECT applications.*, projects.name AS project_name
-             FROM applications JOIN projects ON projects.id = applications.project_id
-             WHERE applications.id = $1",
+        Ok(
+            sqlx::query_as("SELECT * FROM application_details WHERE id = $1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await?,
         )
-        .bind(id)
-        .fetch_one(&self.pool)
-        .await?)
     }
 
     pub async fn list_live_applications(&self) -> Result<Vec<LiveApplication>, DatabaseError> {
+        self.live_applications(None).await
+    }
+
+    pub async fn find_live_application(
+        &self,
+        id: ApplicationId,
+    ) -> Result<LiveApplication, DatabaseError> {
+        self.live_applications(Some(id))
+            .await?
+            .pop()
+            .ok_or(DatabaseError::NotDeployed)
+    }
+
+    async fn live_applications(
+        &self,
+        only: Option<ApplicationId>,
+    ) -> Result<Vec<LiveApplication>, DatabaseError> {
         Ok(sqlx::query_as(
-            "SELECT applications.*, projects.name AS project_name,
-                    deployments.id AS deployment_id, deployments.image_id
-             FROM applications
-             JOIN projects ON projects.id = applications.project_id
+            "SELECT applications.*, deployments.id AS deployment_id, deployments.image_id,
+                    deployments.port AS live_port
+             FROM application_details AS applications
              JOIN deployments ON deployments.id = applications.live_deployment_id
-             WHERE deployments.image_id IS NOT NULL
+             WHERE deployments.image_id IS NOT NULL AND ($1 IS NULL OR applications.id = $1)
              ORDER BY applications.id",
         )
+        .bind(only)
         .fetch_all(&self.pool)
         .await?)
     }

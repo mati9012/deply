@@ -1,6 +1,10 @@
 mod applications;
 mod audit;
+mod control;
+mod databases;
 mod deployments;
+mod domains;
+mod environment;
 mod error;
 mod jobs;
 mod records;
@@ -15,12 +19,16 @@ use sqlx::{
 };
 
 pub use audit::{AuditEntry, AuditResult};
+pub use control::ApplicationLock;
+pub use databases::NewDatabase;
 pub use deployments::{NewDeployment, RequestedDeployment};
+pub use environment::StoredValue;
 pub use error::DatabaseError;
 pub use jobs::ClaimedJob;
 pub use records::{
-    ApplicationRecord, DeploymentLogRecord, DeploymentRecord, LiveApplication, NewApplication,
-    ProjectRecord, SessionRecord,
+    ApplicationRecord, ApplicationSettings, BackupKind, BackupRecord, DatabaseRecord,
+    DeploymentLogRecord, DeploymentRecord, DeploymentStageRecord, DeploymentSummary, DomainRecord,
+    EnvironmentEntry, LiveApplication, NewApplication, ProjectRecord, SessionRecord,
 };
 pub use sessions::NewSession;
 

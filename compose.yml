@@ -10,7 +10,11 @@ services:
     ports:
       - 127.0.0.1:54329:5432
     volumes:
-      - postgres:/var/lib/postgresql/data
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: pg_isready --host 127.0.0.1 --username deply
+      interval: 2s
+      retries: 30
     security_opt:
       - no-new-privileges
 

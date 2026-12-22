@@ -1,4 +1,6 @@
-use serde::Serialize;
+use std::fmt;
+
+use serde::{Serialize, Serializer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -14,32 +16,53 @@ pub enum DeploymentStatus {
     Live,
     Successful,
     Failed,
+    Cancelled,
 }
 
 impl DeploymentStatus {
     #[must_use]
     pub fn can_become(self, next: Self) -> bool {
         use DeploymentStatus::{
-            Building, Built, Failed, HealthChecking, Live, Preparing, Queued, Starting, Successful,
-            SwitchingTraffic,
+            Building, Built, Cancelled, Failed, HealthChecking, Live, Preparing, Queued, Starting,
+            Successful, SwitchingTraffic,
         };
         match (self, next) {
             (Queued, Preparing)
-            | (Preparing, Building)
+            | (Preparing, Building | Starting)
             | (Building, Built)
             | (Built, Starting)
             | (Starting, HealthChecking)
             | (HealthChecking, SwitchingTraffic)
             | (SwitchingTraffic, Live)
             | (Live, Successful) => true,
-            (current, Failed | Queued) => current.is_active(),
+            (SwitchingTraffic, Cancelled) => false,
+            (current, Failed | Queued | Cancelled) => current.is_active(),
             _ => false,
         }
     }
 
     #[must_use]
     pub fn is_active(self) -> bool {
-        !matches!(self, Self::Live | Self::Successful | Self::Failed)
+        !matches!(
+            self,
+            Self::Live | Self::Successful | Self::Failed | Self::Cancelled
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
+#[sqlx(transparent)]
+pub struct Version(i32);
+
+impl fmt::Display for Version {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "v0.1.{}", self.0)
+    }
+}
+
+impl Serialize for Version {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
@@ -73,8 +96,8 @@ impl Failure {
 #[cfg(test)]
 mod tests {
     use super::DeploymentStatus::{
-        Building, Built, Failed, HealthChecking, Live, Preparing, Queued, Starting, Successful,
-        SwitchingTraffic,
+        Building, Built, Cancelled, Failed, HealthChecking, Live, Preparing, Queued, Starting,
+        Successful, SwitchingTraffic,
     };
 
     #[test]
@@ -100,6 +123,13 @@ mod tests {
         assert!(!Starting.can_become(SwitchingTraffic));
         assert!(!Built.can_become(Live));
         assert!(!HealthChecking.can_become(Live));
+    }
+
+    #[test]
+    fn cannot_be_cancelled_while_traffic_moves() {
+        assert!(HealthChecking.can_become(Cancelled));
+        assert!(!SwitchingTraffic.can_become(Cancelled));
+        assert!(!Live.can_become(Cancelled));
     }
 
     #[test]

@@ -233,7 +233,7 @@ async fn unsafe_server_configurations_do_not_start() -> Result<()> {
 
     if !is_rootless()? {
         let mut stack = stack;
-        stack.crash_server().await;
+        stack.crash_server().await?;
         let mut config = stack.config()?;
         config.runtime.allows_rootful_docker = false;
         let listener = TcpListener::bind("127.0.0.1:0").await?;

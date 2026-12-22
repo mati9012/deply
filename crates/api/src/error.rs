@@ -7,6 +7,9 @@ use axum::{
 use deply_auth::PasswordHashingFailed;
 use deply_core::InvalidValue;
 use deply_database::DatabaseError;
+use deply_deployment::{ControlError, EnvironmentError};
+use deply_monitoring::MonitoringError;
+use deply_secrets::SealingFailed;
 use serde_json::json;
 
 #[derive(Debug)]
@@ -20,6 +23,13 @@ pub enum ApiError {
     MethodNotAllowed,
     AlreadyExists,
     DeploymentInProgress,
+    NotDeployed,
+    ActionUnavailable,
+    TooManyVariables,
+    DomainsUnavailable,
+    ManagedVariable,
+    DatabaseUrlTaken,
+    DatabaseBusy,
     BodyTooLarge,
     UnsupportedMediaType,
     TooManyAttempts,
@@ -68,6 +78,41 @@ impl ApiError {
                 "deployment_in_progress",
                 "Another deployment of this application is in progress.",
             ),
+            Self::NotDeployed => (
+                StatusCode::CONFLICT,
+                "not_deployed",
+                "This application has no live version yet.",
+            ),
+            Self::ActionUnavailable => (
+                StatusCode::CONFLICT,
+                "action_unavailable",
+                "This deployment can no longer be changed this way.",
+            ),
+            Self::TooManyVariables => (
+                StatusCode::CONFLICT,
+                "too_many_variables",
+                "An application can have at most 100 variables and secrets.",
+            ),
+            Self::DomainsUnavailable => (
+                StatusCode::CONFLICT,
+                "domains_unavailable",
+                "Set DEPLY_SERVER_ADDRESS to the public address of this server to use domains.",
+            ),
+            Self::ManagedVariable => (
+                StatusCode::CONFLICT,
+                "managed_variable",
+                "This secret comes from a connected database. Disconnect the database to remove it.",
+            ),
+            Self::DatabaseUrlTaken => (
+                StatusCode::CONFLICT,
+                "database_url_taken",
+                "This application already has DATABASE_URL. Remove it first.",
+            ),
+            Self::DatabaseBusy => (
+                StatusCode::CONFLICT,
+                "database_busy",
+                "The database is being prepared or restored. Try again shortly.",
+            ),
             Self::BodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "body_too_large",
@@ -108,11 +153,45 @@ impl From<DatabaseError> for ApiError {
             DatabaseError::AlreadyExists => Self::AlreadyExists,
             DatabaseError::InvalidSetupCode => Self::InvalidSetupCode,
             DatabaseError::DeploymentInProgress => Self::DeploymentInProgress,
+            DatabaseError::NotDeployed => Self::NotDeployed,
+            DatabaseError::TooManyVariables => Self::TooManyVariables,
+            DatabaseError::ManagedVariable => Self::ManagedVariable,
+            DatabaseError::VariableTaken => Self::DatabaseUrlTaken,
+            DatabaseError::DatabaseBusy => Self::DatabaseBusy,
+            DatabaseError::StaleDeployment => Self::ActionUnavailable,
             other => {
                 tracing::error!(error = ?other, "database error");
                 Self::Internal
             }
         }
+    }
+}
+
+impl From<ControlError> for ApiError {
+    fn from(error: ControlError) -> Self {
+        match error {
+            ControlError::Database(error)
+            | ControlError::Environment(EnvironmentError::Database(error)) => error.into(),
+            ControlError::Environment(EnvironmentError::Sealing(error)) => error.into(),
+            ControlError::Runtime(error) => {
+                tracing::error!(?error, "runtime error");
+                Self::Internal
+            }
+        }
+    }
+}
+
+impl From<SealingFailed> for ApiError {
+    fn from(error: SealingFailed) -> Self {
+        tracing::error!(?error, "secrets error");
+        Self::Internal
+    }
+}
+
+impl From<MonitoringError> for ApiError {
+    fn from(error: MonitoringError) -> Self {
+        tracing::error!(?error, "monitoring error");
+        Self::Internal
     }
 }
 

@@ -66,12 +66,34 @@ validated_text!(
     is_health_path,
     "Use a path that starts with / and contains only letters, digits and - _ . / characters."
 );
+validated_text!(
+    DomainName,
+    is_domain_name,
+    "Use a full lowercase domain such as www.example.com."
+);
+validated_text!(
+    VariableName,
+    is_variable_name,
+    "Use letters, digits and underscores, starting with a letter or underscore. PORT is set in the settings."
+);
+validated_text!(
+    VariableValue,
+    is_variable_value,
+    "Use at most 16384 bytes without null characters."
+);
 validated_text!(CommitSha, is_commit_sha, "This is not a full commit SHA.");
 validated_text!(
     EmailAddress,
     is_email,
     "Enter a valid lowercase email address."
 );
+
+impl VariableName {
+    #[must_use]
+    pub fn database_url() -> Self {
+        Self("DATABASE_URL".to_owned())
+    }
+}
 
 fn is_slug(value: &str) -> bool {
     (1..=40).contains(&value.len())
@@ -125,6 +147,37 @@ fn is_health_path(value: &str) -> bool {
         && !value.contains("//")
 }
 
+fn is_domain_name(value: &str) -> bool {
+    let is_label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    let Some((_, suffix)) = value.rsplit_once('.') else {
+        return false;
+    };
+    value.len() <= 253
+        && value.split('.').all(is_label)
+        && suffix.starts_with(|first: char| first.is_ascii_lowercase())
+        && !matches!(suffix, "localhost" | "local" | "internal")
+}
+
+fn is_variable_name(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && !value.starts_with(|first: char| first.is_ascii_digit())
+        && value != "PORT"
+}
+
+fn is_variable_value(value: &str) -> bool {
+    value.len() <= 16384 && !value.contains('\0')
+}
+
 fn is_commit_sha(value: &str) -> bool {
     value.len() == 40
         && value
@@ -154,6 +207,11 @@ pub struct ResourceLimits {
 }
 
 impl ResourceLimits {
+    pub const DATABASE: Self = Self {
+        memory_mb: 512,
+        cpu_millis: 1000,
+    };
+
     pub fn new(memory_mb: i32, cpu_millis: i32) -> Result<Self, InvalidValue> {
         if !(64..=65536).contains(&memory_mb) {
             return Err(InvalidValue("Memory must be between 64 and 65536 MB."));
@@ -172,7 +230,10 @@ impl ResourceLimits {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_branch_name, is_email, is_health_path, is_repository_name, is_slug};
+    use super::{
+        is_branch_name, is_domain_name, is_email, is_health_path, is_repository_name, is_slug,
+        is_variable_name, is_variable_value,
+    };
 
     #[test]
     fn accepts_ordinary_values() {
@@ -183,6 +244,10 @@ mod tests {
         assert!(is_health_path("/health"));
         assert!(is_health_path("/"));
         assert!(is_email("owner@example.com"));
+        assert!(is_variable_name("DATABASE_URL"));
+        assert!(is_domain_name("shop.example.com"));
+        assert!(is_domain_name("xn--bcher-kva.example"));
+        assert!(is_variable_value("line\nline"));
     }
 
     #[test]
@@ -202,6 +267,36 @@ mod tests {
         ] {
             assert!(!is_repository_name(value), "{value}");
         }
+    }
+
+    #[test]
+    fn rejects_domains_that_cannot_have_a_certificate() {
+        for value in [
+            "",
+            "example",
+            "Example.com",
+            "*.example.com",
+            "example.com.",
+            "a..com",
+            "-a.com",
+            "a-.com",
+            "203.0.113.10",
+            "web.shop.localhost",
+            "x.candidate.deply.internal",
+            "a.com:80",
+            "a.com/x",
+            "a.com\n",
+        ] {
+            assert!(!is_domain_name(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_variables() {
+        for value in ["", "PORT", "1A", "A=B", "A B", "A-B", "A\n"] {
+            assert!(!is_variable_name(value), "{value}");
+        }
+        assert!(!is_variable_value("a\0b"));
     }
 
     #[test]

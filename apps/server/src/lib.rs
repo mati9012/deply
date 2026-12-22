@@ -1,4 +1,5 @@
 mod config;
+mod secret_key;
 
 use std::{io::Write, net::SocketAddr, sync::Arc};
 
@@ -6,13 +7,16 @@ use anyhow::{Context, Result};
 use deply_api::{ApiState, router};
 use deply_auth::{generate_setup_code, hash_setup_code};
 use deply_database::Database;
-use deply_deployment::DeploymentEngine;
+use deply_deployment::{DeploymentEngine, Events, Vault};
+use deply_monitoring::{Monitor, ServerStatus};
 use deply_proxy::Proxy;
 use deply_runtime::{ContainerRuntime, DockerRuntime};
 use tokio::net::TcpListener;
 
 pub use config::Config;
+pub use deply_deployment::Resolver;
 pub use deply_git::GitHub;
+pub use deply_proxy::{CertificateAuthority, PublicAccess};
 pub use deply_runtime::RuntimeConfig;
 
 pub async fn serve(
@@ -22,16 +26,36 @@ pub async fn serve(
 ) -> Result<()> {
     let database = Database::connect(config.database).await?;
     let _lock = database.lock_server().await?;
+    let secret_key = secret_key::load(&database, &config.secret_key_file).await?;
     let runtime: Arc<dyn ContainerRuntime> =
         Arc::new(DockerRuntime::connect(config.runtime).await?);
-    let engine = DeploymentEngine::new(
+    let events = Events::default();
+    let monitor = Arc::new(Monitor::new(
+        database.clone(),
+        Arc::clone(&runtime),
+        ServerStatus::new().context("could not read the server usage")?,
+    ));
+    let engine = Arc::new(DeploymentEngine::new(
         database.clone(),
         config.github,
         Arc::clone(&runtime),
-        Proxy::new(runtime, config.proxy_port)?,
-    );
+        Proxy::new(runtime, config.proxy_port, config.public_access)?,
+        events.clone(),
+        Vault {
+            secret_key,
+            backup_directory: config.backup_directory,
+        },
+        config.resolver,
+    ));
     engine.recover().await?;
-    let application = router(ApiState::new(database, &config.public_url)?);
+    let application = router(ApiState::new(
+        database,
+        Arc::clone(&engine),
+        events,
+        Arc::clone(&monitor),
+        &config.public_url,
+        config.proxy_port,
+    )?);
     tracing::info!(address = %listener.local_addr()?, "Deply is ready");
     let server = axum::serve(
         listener,
@@ -41,6 +65,9 @@ pub async fn serve(
     tokio::select! {
         result = server => result.context("the HTTP server stopped"),
         () = engine.run() => Ok(()),
+        () = engine.watch_domains() => Ok(()),
+        () = engine.run_databases() => Ok(()),
+        () = monitor.run() => Ok(()),
     }
 }
 
@@ -55,7 +82,7 @@ pub async fn issue_setup_code(config: Config, output: &mut impl Write) -> Result
             output,
             "Setup code: {}\nIt works once and expires in 10 minutes.\nOpen: {}",
             code.expose(),
-            config.public_url
+            config.public_url.join("setup")?
         )?;
     } else {
         writeln!(output, "This server already has an owner account.")?;

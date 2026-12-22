@@ -8,7 +8,7 @@ Użyj przycisku **Report a vulnerability** w zakładce Security tego repozytoriu
 
 ## Model zagrożeń
 
-Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy i działające aplikacje mogą być wrogie. Ufa administratorowi serwera, PostgreSQL, demonowi Dockera oraz przypiętym obrazom Caddy i BuildKit.
+Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy i działające aplikacje mogą być wrogie. Ufa administratorowi serwera, PostgreSQL, demonowi Dockera oraz przypiętym obrazom Caddy, PostgreSQL i BuildKit.
 
 ## Zabezpieczenia
 
@@ -21,6 +21,10 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | SSRF | Repozytoria tylko w postaci `owner/name` na github.com. Przekierowania nie są śledzone. |
 | Wrogi Dockerfile | Jednorazowy rootless BuildKit w osobnej sieci, bez socketu Dockera, ścieżek hosta i sekretów serwera, z limitem 2 GB pamięci, 2 CPU, 1024 procesów i 15 minut |
 | Obraz podszywający się pod inny | Obrazy uruchamiane po identyfikatorze treści, a własne obrazy Deply przypięte do digestów |
+| Skradziona kopia bazy | Sekrety aplikacji są zaszyfrowane kluczem z osobnego pliku z prawami 600. API nigdy ich nie zwraca. |
+| Dostęp do baz | Brak opublikowanych portów, osobna sieć na aplikację, losowe 256-bitowe hasła i rola bez praw superużytkownika. Połączenia tylko w obrębie projektu. |
+| Skradziona lub zmieniona kopia zapasowa | Kopie są szyfrowane i uwierzytelniane tym samym kluczem, w plikach z prawami 600. Zmieniony plik jest odrzucany, zanim Deply ruszy dane. |
+| Nadużycie domen | Certyfikat jest zamawiany dopiero, gdy DNS wskazuje na ten serwer. Nieznane nazwy dostają 404, a trasy lokalne nie są dostępne publicznie. |
 | Przejęta aplikacja | Osobna sieć na aplikację, brak wystawionych portów, tylko uprawnienia `CHOWN`, `SETGID` i `SETUID`, `no-new-privileges` oraz limity pamięci, CPU i procesów |
 | Przejęcie ruchu | API administracyjne Caddy słucha tylko wewnątrz kontenera Caddy |
 | Ucieczka z kontenera | Wymagany rootless Docker. Deply nie wystartuje z demonem działającym jako root, chyba że zezwala na to flaga deweloperska. |
@@ -32,6 +36,10 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 
 - Buildy i aplikacje mają dostęp do internetu, a przez to do adresów osiągalnych z serwera, takich jak sieci prywatne i metadane chmury. Reguły firewalla doda installer. Do tego czasu nie wdrażaj niezaufanego kodu na serwerze z dostępem do wrażliwej sieci.
 - Kontenery builda działają bez domyślnych profili seccomp i AppArmor, bo rootless BuildKit musi tworzyć przestrzenie nazw. Zewnętrzną granicą jest rootless Docker.
+- Kto kontroluje demona Dockera lub działa jako użytkownik Deply, odczyta sekrety aplikacji, bo kontenery potrzebują ich jawnie. Aplikacja może też wypisać własne sekrety w postaci, której Deply nie rozpozna.
+- Każdy lokalny użytkownik serwera może słuchać na portach od 80 wzwyż, bo wymaga tego rootless Docker.
 - Build nie ma limitu miejsca na dysku, a stare obrazy nie są jeszcze usuwane.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.
-- Domyślne pule adresów Dockera pozwalają na około 30 sieci aplikacji na serwer.
+- Kopie leżą na tym samym serwerze co dane, więc nie pomogą po utracie całego serwera.
+- Miejsce zajmowane przez bazy nie ma limitu.
+- Domyślne pule adresów Dockera pozwalają na około 30 sieci na serwer. Każda aplikacja i każda baza zajmuje jedną.

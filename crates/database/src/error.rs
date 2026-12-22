@@ -10,6 +10,16 @@ pub enum DatabaseError {
     InvalidSetupCode,
     #[error("another deployment of this application is in progress")]
     DeploymentInProgress,
+    #[error("the application has too many variables")]
+    TooManyVariables,
+    #[error("the variable is managed by a connected database")]
+    ManagedVariable,
+    #[error("the application already has this variable")]
+    VariableTaken,
+    #[error("the database is not ready or is being restored")]
+    DatabaseBusy,
+    #[error("the application has no live version")]
+    NotDeployed,
     #[error("the deployment changed state in the meantime")]
     StaleDeployment,
     #[error("another Deply server already uses this database")]

@@ -1,6 +1,6 @@
 mod build;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, future::ready, pin::pin};
 
 use async_trait::async_trait;
 use bollard::{
@@ -10,30 +10,35 @@ use bollard::{
     exec::{CreateExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, ContainerUpdateBody, HostConfig, HostConfigLogConfig,
-        NetworkConnectRequest, NetworkCreateRequest, PortBinding, RestartPolicy,
-        RestartPolicyNameEnum,
+        NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest, PortBinding,
+        RestartPolicy, RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
         ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-        StopContainerOptionsBuilder,
+        StatsOptionsBuilder, StopContainerOptionsBuilder,
     },
 };
 use deply_core::{ApplicationId, DeploymentId, Failure};
 use futures_util::{StreamExt, TryStreamExt};
-use tokio::io::AsyncWriteExt;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy};
 
 use crate::{
-    ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState, RuntimeConfig,
-    RuntimeError, ServiceContainer, lines::LineBuffer,
+    ApplicationContainer, ApplicationLogLine, BuildRequest, ContainerRuntime, ContainerState,
+    ContainerStatus, ContainerUsage, LogStream, RuntimeConfig, RuntimeError, ServiceContainer,
+    lines::readable_line, secrets::HiddenValues,
 };
 
 const REQUEST_TIMEOUT_SECONDS: u64 = 300;
 const STOP_TIMEOUT_SECONDS: i32 = 10;
-const APPLICATION_PIDS_LIMIT: i64 = 512;
+const PIDS_LIMIT: i64 = 512;
 const APPLICATION_LOG_TAIL: &str = "100";
+const FOLLOWED_LOG_TAIL: &str = "500";
 const BYTES_PER_MEGABYTE: i64 = 1024 * 1024;
 const NANO_CPUS_PER_MILLI: i64 = 1_000_000;
+const TEMPORARY_DIRECTORY_OPTIONS: &str = "rw,noexec,nosuid,nodev,mode=1777";
+const MAX_ERROR_BYTES: usize = 4096;
 const NOT_FOUND: u16 = 404;
 const FORBIDDEN: u16 = 403;
 const CONFLICT: u16 = 409;
@@ -41,6 +46,7 @@ const INSTANCE_LABEL: &str = "deply.instance";
 const ROLE_LABEL: &str = "deply.role";
 const DEPLOYMENT_LABEL: &str = "deply.deployment";
 const REVISION_LABEL: &str = "deply.revision";
+const SECRETS_LABEL: &str = "deply.secrets";
 const ROOTLESS_SECURITY_OPTION: &str = "name=rootless";
 
 pub struct DockerRuntime {
@@ -67,6 +73,10 @@ impl DockerRuntime {
 
     fn application_network(&self, id: ApplicationId) -> String {
         format!("{}-app-{id}", self.instance)
+    }
+
+    fn build_container(&self, id: DeploymentId) -> String {
+        self.resource_name(&format!("build-{id}"))
     }
 
     fn build_network(&self) -> String {
@@ -139,6 +149,89 @@ impl DockerRuntime {
         Ok(())
     }
 
+    async fn read_logs(
+        &self,
+        id: DeploymentId,
+        options: LogsOptionsBuilder,
+    ) -> Result<LogStream, RuntimeError> {
+        let name = self.application_host(id);
+        let config = self.docker.inspect_container(&name, None).await?.config;
+        let hidden = config.map_or_else(HiddenValues::default, |config| {
+            let environment = config.env.unwrap_or_default();
+            let labels = config.labels.unwrap_or_default();
+            let secrets = labels.get(SECRETS_LABEL).map_or("", String::as_str);
+            HiddenValues::new(
+                environment
+                    .iter()
+                    .filter_map(|variable| variable.split_once('='))
+                    .filter(|(name, _)| secrets.split(',').any(|secret| secret == *name))
+                    .map(|(_, value)| value),
+            )
+        });
+        let options = options.stdout(true).stderr(true).timestamps(true).build();
+        Ok(self
+            .docker
+            .logs(&name, Some(options))
+            .map_err(RuntimeError::from)
+            .try_filter_map(move |record| ready(Ok(log_line(&record.into_bytes(), &hidden))))
+            .boxed())
+    }
+
+    async fn status(&self, name: &str) -> Result<ContainerStatus, RuntimeError> {
+        let inspected = optional(self.docker.inspect_container(name, None).await)?;
+        let restarts = inspected
+            .as_ref()
+            .and_then(|container| container.restart_count)
+            .unwrap_or_default();
+        let Some(state) = inspected.and_then(|container| container.state) else {
+            return Ok(ContainerStatus {
+                state: ContainerState::Missing,
+                started_at: None,
+                restarts,
+            });
+        };
+        let is_running = state.running.unwrap_or(false) && !state.restarting.unwrap_or(false);
+        Ok(ContainerStatus {
+            state: if is_running {
+                ContainerState::Running
+            } else {
+                ContainerState::Exited {
+                    code: state.exit_code.unwrap_or_default(),
+                }
+            },
+            started_at: state.started_at.filter(|_| is_running),
+            restarts,
+        })
+    }
+
+    async fn usage(&self, name: &str) -> Result<Option<ContainerUsage>, RuntimeError> {
+        let options = StatsOptionsBuilder::new()
+            .stream(false)
+            .one_shot(true)
+            .build();
+        let mut stats = pin!(self.docker.stats(name, Some(options)));
+        let Some(stats) = stats.next().await.transpose()? else {
+            return Ok(None);
+        };
+        let cpu_nanoseconds = stats
+            .cpu_stats
+            .and_then(|cpu| cpu.cpu_usage)
+            .and_then(|usage| usage.total_usage);
+        let memory_bytes = stats.memory_stats.and_then(|memory| {
+            let reclaimable = memory
+                .stats
+                .and_then(|details| details.get("inactive_file").copied())
+                .unwrap_or_default();
+            memory.usage.map(|usage| usage.saturating_sub(reclaimable))
+        });
+        Ok(cpu_nanoseconds
+            .zip(memory_bytes)
+            .map(|(cpu_nanoseconds, memory_bytes)| ContainerUsage {
+                cpu_nanoseconds,
+                memory_bytes,
+            }))
+    }
+
     async fn remove(&self, name: &str) -> Result<(), RuntimeError> {
         let options = RemoveContainerOptionsBuilder::new()
             .force(true)
@@ -183,16 +276,30 @@ impl ContainerRuntime for DockerRuntime {
         let name = self.application_host(container.deployment_id);
         self.remove(&name).await?;
         let memory = i64::from(container.limits.memory_mb) * BYTES_PER_MEGABYTE;
+        let environment = container
+            .environment
+            .iter()
+            .map(|variable| format!("{}={}", variable.name, variable.value))
+            .chain([format!("PORT={}", container.port)])
+            .collect();
+        let secrets: Vec<&str> = container
+            .environment
+            .iter()
+            .filter(|variable| variable.is_secret)
+            .map(|variable| variable.name.as_str())
+            .collect();
+        let mut labels = self.deployment_labels("app", container.deployment_id);
+        labels.insert(SECRETS_LABEL.to_owned(), secrets.join(","));
         let body = ContainerCreateBody {
             image: Some(container.image_id.clone()),
-            env: Some(vec![format!("PORT={}", container.port)]),
-            labels: Some(self.deployment_labels("app", container.deployment_id)),
+            env: Some(environment),
+            labels: Some(labels),
             host_config: Some(HostConfig {
                 network_mode: Some(network),
                 memory: Some(memory),
                 memory_swap: Some(memory),
                 nano_cpus: Some(i64::from(container.limits.cpu_millis) * NANO_CPUS_PER_MILLI),
-                pids_limit: Some(APPLICATION_PIDS_LIMIT),
+                pids_limit: Some(PIDS_LIMIT),
                 cap_drop: Some(vec!["ALL".to_owned()]),
                 cap_add: Some(["CHOWN", "SETGID", "SETUID"].map(str::to_owned).to_vec()),
                 security_opt: Some(vec!["no-new-privileges".to_owned()]),
@@ -205,35 +312,47 @@ impl ContainerRuntime for DockerRuntime {
         self.create_and_start(&name, body).await
     }
 
-    async fn application_state(&self, id: DeploymentId) -> Result<ContainerState, RuntimeError> {
-        let name = self.application_host(id);
-        let inspected = optional(self.docker.inspect_container(&name, None).await)?;
-        let Some(state) = inspected.and_then(|container| container.state) else {
-            return Ok(ContainerState::Missing);
-        };
-        Ok(if state.running.unwrap_or(false) {
-            ContainerState::Running
-        } else {
-            ContainerState::Exited {
-                code: state.exit_code.unwrap_or_default(),
-            }
-        })
+    async fn application_status(&self, id: DeploymentId) -> Result<ContainerStatus, RuntimeError> {
+        self.status(&self.application_host(id)).await
     }
 
-    async fn application_logs(&self, id: DeploymentId) -> Result<Vec<String>, RuntimeError> {
+    async fn application_usage(
+        &self,
+        id: DeploymentId,
+    ) -> Result<Option<ContainerUsage>, RuntimeError> {
+        self.usage(&self.application_host(id)).await
+    }
+
+    async fn service_status(&self, service: &str) -> Result<ContainerStatus, RuntimeError> {
+        self.status(&self.resource_name(service)).await
+    }
+
+    async fn service_usage(&self, service: &str) -> Result<Option<ContainerUsage>, RuntimeError> {
+        self.usage(&self.resource_name(service)).await
+    }
+
+    async fn application_logs(
+        &self,
+        id: DeploymentId,
+    ) -> Result<Vec<ApplicationLogLine>, RuntimeError> {
+        let options = LogsOptionsBuilder::new().tail(APPLICATION_LOG_TAIL);
+        self.read_logs(id, options).await?.try_collect().await
+    }
+
+    async fn follow_application_logs(
+        &self,
+        id: DeploymentId,
+        after: Option<OffsetDateTime>,
+    ) -> Result<LogStream, RuntimeError> {
+        let since = after.map_or(0, OffsetDateTime::unix_timestamp);
         let options = LogsOptionsBuilder::new()
-            .stdout(true)
-            .stderr(true)
-            .tail(APPLICATION_LOG_TAIL)
-            .build();
-        let mut output = self.docker.logs(&self.application_host(id), Some(options));
-        let mut buffer = LineBuffer::default();
-        let mut lines = Vec::new();
-        while let Some(chunk) = output.next().await {
-            lines.extend(buffer.push(&chunk?.into_bytes()));
-        }
-        lines.extend(buffer.take());
-        Ok(lines)
+            .follow(true)
+            .tail(FOLLOWED_LOG_TAIL)
+            .since(i32::try_from(since).unwrap_or(i32::MAX));
+        let lines = self.read_logs(id, options).await?;
+        Ok(lines
+            .try_filter(move |line| ready(after.is_none_or(|after| line.at > after)))
+            .boxed())
     }
 
     async fn keep_application_running(&self, id: DeploymentId) -> Result<(), RuntimeError> {
@@ -249,13 +368,25 @@ impl ContainerRuntime for DockerRuntime {
         Ok(())
     }
 
-    async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError> {
-        let name = self.application_host(id);
+    async fn stop_application(&self, id: DeploymentId) -> Result<(), RuntimeError> {
         let options = StopContainerOptionsBuilder::new()
             .t(STOP_TIMEOUT_SECONDS)
             .build();
-        optional(self.docker.stop_container(&name, Some(options)).await)?;
-        self.remove(&name).await
+        optional(
+            self.docker
+                .stop_container(&self.application_host(id), Some(options))
+                .await,
+        )?;
+        Ok(())
+    }
+
+    async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError> {
+        self.remove(&self.build_container(id)).await
+    }
+
+    async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError> {
+        self.stop_application(id).await?;
+        self.remove(&self.application_host(id)).await
     }
 
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError> {
@@ -285,12 +416,36 @@ impl ContainerRuntime for DockerRuntime {
     }
 
     async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError> {
-        let name = self.resource_name(service.name);
+        let name = self.resource_name(&service.name);
+        let port_bindings: HashMap<String, Option<Vec<PortBinding>>> = service
+            .ports
+            .iter()
+            .map(|published| {
+                let binding = PortBinding {
+                    host_ip: Some(published.address.to_string()),
+                    host_port: Some(published.port.to_string()),
+                };
+                (
+                    format!("{}/tcp", published.container_port),
+                    Some(vec![binding]),
+                )
+            })
+            .collect();
+        let ports: Vec<String> = service
+            .ports
+            .iter()
+            .map(|published| {
+                format!(
+                    "{}:{}:{}",
+                    published.address, published.port, published.container_port
+                )
+            })
+            .collect();
         let revision = format!(
             "{}|{}|{}",
             service.image,
             service.command.join(" "),
-            service.local_port
+            ports.join(" ")
         );
         let existing = optional(self.docker.inspect_container(&name, None).await)?;
         if let Some(container) = existing {
@@ -307,14 +462,18 @@ impl ContainerRuntime for DockerRuntime {
         }
         self.ensure_image(service.image).await?;
         self.ensure_network(&name).await?;
-        let mut labels = self.labels(service.name);
+        let mut labels = self.labels(&service.name);
         labels.insert(REVISION_LABEL.to_owned(), revision);
-        let port = format!("{}/tcp", service.container_port);
+        let memory = service
+            .limits
+            .map(|limits| i64::from(limits.memory_mb) * BYTES_PER_MEGABYTE);
         let body = ContainerCreateBody {
             image: Some(service.image.to_owned()),
             cmd: Some(service.command.clone()),
+            env: Some(service.environment.clone()),
+            user: service.user.map(str::to_owned),
             labels: Some(labels),
-            exposed_ports: Some(vec![port.clone()]),
+            exposed_ports: Some(port_bindings.keys().cloned().collect()),
             host_config: Some(HostConfig {
                 network_mode: Some(name.clone()),
                 binds: Some(
@@ -324,13 +483,20 @@ impl ContainerRuntime for DockerRuntime {
                         .map(|(volume, path)| format!("{}:{path}", self.resource_name(volume)))
                         .collect(),
                 ),
-                port_bindings: Some(HashMap::from([(
-                    port,
-                    Some(vec![PortBinding {
-                        host_ip: Some("127.0.0.1".to_owned()),
-                        host_port: Some(service.local_port.to_string()),
-                    }]),
-                )])),
+                tmpfs: Some(
+                    service
+                        .temporary_directories
+                        .iter()
+                        .map(|path| ((*path).to_owned(), TEMPORARY_DIRECTORY_OPTIONS.to_owned()))
+                        .collect(),
+                ),
+                memory,
+                memory_swap: memory,
+                nano_cpus: service
+                    .limits
+                    .map(|limits| i64::from(limits.cpu_millis) * NANO_CPUS_PER_MILLI),
+                pids_limit: Some(PIDS_LIMIT),
+                port_bindings: Some(port_bindings),
                 cap_drop: Some(vec!["ALL".to_owned()]),
                 cap_add: Some(service.capabilities.clone()),
                 security_opt: Some(vec!["no-new-privileges".to_owned()]),
@@ -346,7 +512,7 @@ impl ContainerRuntime for DockerRuntime {
 
     async fn connect_service(
         &self,
-        service: &'static str,
+        service: &str,
         application_id: ApplicationId,
     ) -> Result<(), RuntimeError> {
         let network = self.application_network(application_id);
@@ -370,11 +536,41 @@ impl ContainerRuntime for DockerRuntime {
         }
     }
 
+    async fn disconnect_service(
+        &self,
+        service: &str,
+        application_id: ApplicationId,
+    ) -> Result<(), RuntimeError> {
+        let network = self.application_network(application_id);
+        let disconnected = self
+            .docker
+            .disconnect_network(
+                &network,
+                NetworkDisconnectRequest {
+                    container: self.resource_name(service),
+                    force: Some(true),
+                },
+            )
+            .await;
+        match disconnected {
+            Err(DockerError::DockerResponseServerError { message, .. })
+                if message.contains("is not connected") =>
+            {
+                Ok(())
+            }
+            other => {
+                optional(other)?;
+                Ok(())
+            }
+        }
+    }
+
     async fn execute(
         &self,
-        service: &'static str,
+        service: &str,
         command: &[&str],
-        input: &[u8],
+        input: &mut (dyn AsyncRead + Send + Unpin),
+        output: &mut (dyn AsyncWrite + Send + Unpin),
     ) -> Result<(), RuntimeError> {
         let container = self.resource_name(service);
         let exec = self
@@ -390,26 +586,49 @@ impl ContainerRuntime for DockerRuntime {
                 },
             )
             .await?;
-        let mut text = String::new();
+        let mut errors = String::new();
+        let mut written = Ok(());
         if let StartExecResults::Attached {
-            mut output,
+            output: mut records,
             input: mut stdin,
         } = self.docker.start_exec(&exec.id, None).await?
         {
-            stdin.write_all(input).await.map_err(DockerError::from)?;
-            stdin.shutdown().await.map_err(DockerError::from)?;
-            while let Some(chunk) = output.next().await {
-                text.push_str(&chunk.as_ref().map(LogOutput::to_string).unwrap_or_default());
+            let mut is_writing = true;
+            let mut write = pin!(async {
+                copy(input, &mut stdin).await?;
+                stdin.shutdown().await
+            });
+            loop {
+                tokio::select! {
+                    result = &mut write, if is_writing => {
+                        is_writing = false;
+                        written = result;
+                    }
+                    record = records.next() => match record.transpose()? {
+                        Some(LogOutput::StdOut { message }) => {
+                            output.write_all(&message).await.map_err(DockerError::from)?;
+                        }
+                        Some(record) if errors.len() < MAX_ERROR_BYTES => {
+                            errors.push_str(&record.to_string());
+                        }
+                        Some(_) => {}
+                        None => break,
+                    },
+                }
             }
         }
         if self.docker.inspect_exec(&exec.id).await?.exit_code == Some(0) {
-            Ok(())
+            Ok(written.map_err(DockerError::from)?)
         } else {
             Err(RuntimeError::CommandFailed {
                 container,
-                output: text,
+                output: errors,
             })
         }
+    }
+
+    fn service_host(&self, service: &str) -> String {
+        self.resource_name(service)
     }
 
     fn application_host(&self, id: DeploymentId) -> String {
@@ -432,6 +651,15 @@ fn rotated_logs() -> HostConfigLogConfig {
             ("max-file".to_owned(), "3".to_owned()),
         ])),
     }
+}
+
+fn log_line(record: &[u8], hidden: &HiddenValues) -> Option<ApplicationLogLine> {
+    let separator = record.iter().position(|byte| *byte == b' ')?;
+    let (at, message) = record.split_at(separator);
+    Some(ApplicationLogLine {
+        at: OffsetDateTime::parse(str::from_utf8(at).ok()?, &Rfc3339).ok()?,
+        message: readable_line(&message[1..], hidden)?,
+    })
 }
 
 fn optional<T>(result: Result<T, DockerError>) -> Result<Option<T>, DockerError> {

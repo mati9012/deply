@@ -1,12 +1,14 @@
 use std::net::IpAddr;
 
 use deply_core::{
-    ApplicationId, CommitSha, DeploymentId, DeploymentStatus, Failure, JobId, UserId,
+    ApplicationId, CommitSha, DeploymentId, DeploymentStatus, Failure, JobId, UserId, Version,
 };
+
+use sqlx::PgConnection;
 
 use crate::{
     AuditEntry, AuditResult, Database, DatabaseError, DeploymentLogRecord, DeploymentRecord,
-    audit::insert_audit,
+    DeploymentStageRecord, DeploymentSummary, audit::insert_audit,
 };
 
 const DEPLOYMENT_PAGE_SIZE: i64 = 100;
@@ -15,6 +17,7 @@ const LOG_PAGE_SIZE: i64 = 1000;
 pub struct NewDeployment<'a> {
     pub application_id: ApplicationId,
     pub idempotency_key: Option<&'a str>,
+    pub restores: Option<DeploymentId>,
     pub user_id: UserId,
     pub ip: IpAddr,
 }
@@ -45,8 +48,26 @@ impl Database {
             return Ok(RequestedDeployment::Repeated(deployment));
         }
         let deployment: DeploymentRecord = sqlx::query_as(
-            "INSERT INTO deployments (id, application_id, number, status, idempotency_key)
-             SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4
+            "INSERT INTO deployments
+             (id, application_id, number, version, status, idempotency_key, replaces_version,
+              is_restore, commit_sha, commit_message, image_id, port, health_path)
+             SELECT $1, $2, coalesce(max(number), 0) + 1,
+                    coalesce((SELECT version FROM deployments WHERE id = $5),
+                             max(version) + 1, 0),
+                    $3, $4,
+                    (SELECT live.version FROM applications
+                     JOIN deployments AS live ON live.id = applications.live_deployment_id
+                     WHERE applications.id = $2),
+                    $5 IS NOT NULL,
+                    (SELECT commit_sha FROM deployments WHERE id = $5),
+                    (SELECT commit_message FROM deployments WHERE id = $5),
+                    (SELECT image_id FROM deployments WHERE id = $5),
+                    (SELECT coalesce(restored.port, applications.port)
+                     FROM applications LEFT JOIN deployments AS restored ON restored.id = $5
+                     WHERE applications.id = $2),
+                    (SELECT coalesce(restored.health_path, applications.health_path)
+                     FROM applications LEFT JOIN deployments AS restored ON restored.id = $5
+                     WHERE applications.id = $2)
              FROM deployments WHERE application_id = $2
              RETURNING *",
         )
@@ -54,6 +75,7 @@ impl Database {
         .bind(request.application_id)
         .bind(DeploymentStatus::Queued)
         .bind(request.idempotency_key)
+        .bind(request.restores)
         .fetch_one(&mut *transaction)
         .await
         .map_err(|error| match DatabaseError::from(error) {
@@ -69,7 +91,11 @@ impl Database {
             &mut *transaction,
             AuditEntry {
                 user_id: Some(request.user_id),
-                action: "deployment.create",
+                action: if request.restores.is_some() {
+                    "deployment.restore"
+                } else {
+                    "deployment.create"
+                },
                 resource: &deployment.id.to_string(),
                 ip: request.ip,
                 result: AuditResult::Success,
@@ -112,28 +138,41 @@ impl Database {
         if !from.can_become(to) {
             return Err(DatabaseError::StaleDeployment);
         }
-        let updated =
-            sqlx::query("UPDATE deployments SET status = $3 WHERE id = $1 AND status = $2")
-                .bind(id)
-                .bind(from)
-                .bind(to)
-                .execute(&self.pool)
-                .await?;
-        if updated.rows_affected() == 1 {
-            Ok(())
-        } else {
-            Err(DatabaseError::StaleDeployment)
+        let mut transaction = self.pool.begin().await?;
+        let updated = sqlx::query(
+            "UPDATE deployments SET status = $3
+             WHERE id = $1 AND status = $2 AND NOT is_cancel_requested",
+        )
+        .bind(id)
+        .bind(from)
+        .bind(to)
+        .execute(&mut *transaction)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(DatabaseError::StaleDeployment);
         }
+        sqlx::query(
+            "INSERT INTO deployment_stages (deployment_id, status) VALUES ($1, $2)
+             ON CONFLICT (deployment_id, status) DO UPDATE SET started_at = now()",
+        )
+        .bind(id)
+        .bind(to)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     pub async fn save_commit(
         &self,
         id: DeploymentId,
         commit: &CommitSha,
+        message: Option<&str>,
     ) -> Result<(), DatabaseError> {
-        sqlx::query("UPDATE deployments SET commit_sha = $2 WHERE id = $1")
+        sqlx::query("UPDATE deployments SET commit_sha = $2, commit_message = $3 WHERE id = $1")
             .bind(id)
             .bind(commit)
+            .bind(message)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -175,11 +214,13 @@ impl Database {
         if promoted.rows_affected() != 1 {
             return Err(DatabaseError::StaleDeployment);
         }
-        sqlx::query("UPDATE applications SET live_deployment_id = $2 WHERE id = $1")
-            .bind(application_id)
-            .bind(id)
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::query(
+            "UPDATE applications SET live_deployment_id = $2, is_stopped = FALSE WHERE id = $1",
+        )
+        .bind(application_id)
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
         sqlx::query(
             "UPDATE jobs SET state = 'succeeded', finished_at = now() WHERE deployment_id = $1",
         )
@@ -198,7 +239,7 @@ impl Database {
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
             "UPDATE deployments
-             SET status = $2, failure_code = $3, failure_message = $4, finished_at = now()
+             SET failed_stage = status, status = $2, failure_code = $3, failure_message = $4, finished_at = now()
              WHERE id = $1 AND finished_at IS NULL",
         )
         .bind(id)
@@ -219,13 +260,145 @@ impl Database {
         Ok(())
     }
 
-    pub async fn append_log(&self, id: DeploymentId, message: &str) -> Result<(), DatabaseError> {
-        sqlx::query("INSERT INTO deployment_logs (deployment_id, message) VALUES ($1, $2)")
-            .bind(id)
-            .bind(message)
-            .execute(&self.pool)
+    pub async fn request_restore(
+        &self,
+        id: DeploymentId,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<DeploymentRecord, DatabaseError> {
+        let restored = self.find_deployment(id).await?;
+        if restored.status != DeploymentStatus::Successful {
+            return Err(DatabaseError::StaleDeployment);
+        }
+        let requested = self
+            .request_deployment(NewDeployment {
+                application_id: restored.application_id,
+                idempotency_key: None,
+                restores: Some(id),
+                user_id,
+                ip,
+            })
             .await?;
+        Ok(match requested {
+            RequestedDeployment::Created(deployment)
+            | RequestedDeployment::Repeated(deployment) => deployment,
+        })
+    }
+
+    pub async fn request_cancellation(
+        &self,
+        id: DeploymentId,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<DeploymentRecord, DatabaseError> {
+        let mut transaction = self.pool.begin().await?;
+        let job_state: String =
+            sqlx::query_scalar("SELECT state FROM jobs WHERE deployment_id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_one(&mut *transaction)
+                .await?;
+        let requested = sqlx::query(
+            "UPDATE deployments SET is_cancel_requested = TRUE
+             WHERE id = $1 AND finished_at IS NULL AND status <> $2",
+        )
+        .bind(id)
+        .bind(DeploymentStatus::SwitchingTraffic)
+        .execute(&mut *transaction)
+        .await?;
+        if requested.rows_affected() != 1 {
+            return Err(DatabaseError::StaleDeployment);
+        }
+        if job_state == "queued" {
+            finish_cancellation(&mut transaction, id).await?;
+        }
+        insert_audit(
+            &mut *transaction,
+            AuditEntry {
+                user_id: Some(user_id),
+                action: "deployment.cancel",
+                resource: &id.to_string(),
+                ip,
+                result: AuditResult::Success,
+            },
+        )
+        .await?;
+        transaction.commit().await?;
+        self.find_deployment(id).await
+    }
+
+    pub async fn is_cancel_requested(&self, id: DeploymentId) -> Result<bool, DatabaseError> {
+        Ok(
+            sqlx::query_scalar("SELECT is_cancel_requested FROM deployments WHERE id = $1")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
+    pub async fn cancel_deployment(&self, id: DeploymentId) -> Result<(), DatabaseError> {
+        let mut transaction = self.pool.begin().await?;
+        finish_cancellation(&mut transaction, id).await?;
+        transaction.commit().await?;
         Ok(())
+    }
+
+    pub async fn list_stages(
+        &self,
+        id: DeploymentId,
+    ) -> Result<Vec<DeploymentStageRecord>, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT status, started_at FROM deployment_stages
+             WHERE deployment_id = $1 ORDER BY started_at",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn list_recent_deployments(&self) -> Result<Vec<DeploymentSummary>, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT deployments.*, applications.name AS application_name,
+                    projects.name AS project_name
+             FROM deployments
+             JOIN applications ON applications.id = deployments.application_id
+             JOIN projects ON projects.id = applications.project_id
+             ORDER BY deployments.created_at DESC LIMIT 100",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn list_live_versions(&self) -> Result<Vec<(ApplicationId, Version)>, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT applications.id, deployments.version FROM applications
+             JOIN deployments ON deployments.id = applications.live_deployment_id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn list_latest_deployments(&self) -> Result<Vec<DeploymentRecord>, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT DISTINCT ON (application_id) * FROM deployments
+             ORDER BY application_id, number DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn append_log(
+        &self,
+        id: DeploymentId,
+        message: &str,
+    ) -> Result<DeploymentLogRecord, DatabaseError> {
+        Ok(sqlx::query_as(
+            "INSERT INTO deployment_logs (deployment_id, message) VALUES ($1, $2)
+             RETURNING id, message, created_at",
+        )
+        .bind(id)
+        .bind(message)
+        .fetch_one(&self.pool)
+        .await?)
     }
 
     pub async fn list_logs(
@@ -243,4 +416,26 @@ impl Database {
         .fetch_all(&self.pool)
         .await?)
     }
+}
+
+async fn finish_cancellation(
+    connection: &mut PgConnection,
+    id: DeploymentId,
+) -> Result<(), DatabaseError> {
+    sqlx::query(
+        "UPDATE deployments SET failed_stage = status, status = $2, finished_at = now()
+         WHERE id = $1 AND finished_at IS NULL",
+    )
+    .bind(id)
+    .bind(DeploymentStatus::Cancelled)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query(
+        "UPDATE jobs SET state = 'cancelled', finished_at = now()
+         WHERE deployment_id = $1 AND state IN ('queued', 'running')",
+    )
+    .bind(id)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }

@@ -3,10 +3,16 @@ set -euo pipefail
 
 readonly SUBORDINATE_IDS="300000-562143"
 readonly DOCKER_KEYRING="/etc/apt/keyrings/docker.asc"
+readonly DAEMON_CONFIG="$HOME/.config/docker/daemon.json"
 readonly DELEGATION_DIRECTORY="/etc/systemd/system/user@.service.d"
 
 if [[ $EUID -eq 0 ]]; then
     echo "Run this script as the user that will run Deply, not as root." >&2
+    exit 1
+fi
+
+if [[ -e $DAEMON_CONFIG ]] && ! grep -q '"userland-proxy": *false' "$DAEMON_CONFIG"; then
+    echo "Add \"userland-proxy\": false to $DAEMON_CONFIG and run this script again." >&2
     exit 1
 fi
 
@@ -34,6 +40,17 @@ sudo mkdir -p "$DELEGATION_DIRECTORY"
 printf '[Service]\nDelegate=cpu cpuset io memory pids\n' \
     | sudo tee "$DELEGATION_DIRECTORY/delegate.conf" > /dev/null
 sudo systemctl daemon-reload
+
+echo "net.ipv4.ip_unprivileged_port_start=80" \
+    | sudo tee /etc/sysctl.d/90-deply.conf > /dev/null
+sudo sysctl --quiet --load /etc/sysctl.d/90-deply.conf
+echo "br_netfilter" | sudo tee /etc/modules-load.d/deply.conf > /dev/null
+sudo modprobe br_netfilter
+if [[ ! -e $DAEMON_CONFIG ]]; then
+    mkdir -p "$(dirname "$DAEMON_CONFIG")"
+    echo '{ "userland-proxy": false }' > "$DAEMON_CONFIG"
+fi
+
 sudo loginctl enable-linger "$USER"
 sudo systemctl restart "user@$(id -u).service"
 

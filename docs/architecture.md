@@ -2,7 +2,7 @@
 
 [Polska wersja](architecture.pl.md)
 
-Deply is a modular monolith: one binary with an HTTP API and a deployment worker, PostgreSQL for state, and Docker for everything that runs.
+Deply is a modular monolith: one binary with a web panel, an HTTP API and a deployment worker, PostgreSQL for state, and Docker for everything that runs.
 
 ```text
 client ──> Deply API ──> PostgreSQL (state, job queue, audit log)
@@ -20,10 +20,13 @@ visitor ──> Caddy ──> application container (private network)
 | `auth` | Password hashing, tokens, setup codes, attempt limits |
 | `database` | Migrations and every SQL query |
 | `git` | Resolves a GitHub branch to a commit |
+| `secrets` | Key file and authenticated encryption |
 | `runtime` | `ContainerRuntime` trait and its Docker implementation |
 | `proxy` | Caddy configuration and health probes |
-| `deployment` | Pipeline, retries, recovery |
+| `deployment` | Pipeline, retries, cancelling, recovery, application control, live events |
+| `monitoring` | Application state, CPU and memory history, server usage |
 | `api` | HTTP routes and request guards |
+| `apps/web` | React panel, compiled to static files and embedded in the binary |
 | `apps/server` | Configuration, the `server` and `setup` commands, end-to-end tests |
 
 ## Deployment
@@ -40,7 +43,47 @@ queued → preparing → building → built → starting → health_checking →
 6. After a successful response within 60 seconds, Caddy moves the public route to the new container. The old one keeps running for 5 more seconds, then stops.
 7. Any failure removes the new container and leaves the old one live. Infrastructure errors are retried up to 3 times. Build and health check failures are not.
 
-A version that has been replaced has the status `successful`.
+A version that has been replaced has the status `successful`. Each deployment keeps its own port and health check path, so new settings apply from the next deployment and never affect the live version.
+
+Deply numbers versions itself: `v0.1.0`, `v0.1.1` and so on. Restoring a version creates a new deployment that keeps the old version number and image, and goes straight from `preparing` to `starting`.
+
+A deployment can be cancelled until `switching_traffic`. The worker stops the build or the new container and the old version stays live.
+
+## Panel
+
+The panel is served from the same address as the API with a policy that allows only its own scripts, styles and fonts. It loads nothing from other servers. The setup screen is a separate address printed by `deply setup`, so no public route reveals whether the server already has an owner.
+
+## Environment
+
+Variables are stored as text and secrets are encrypted with XChaCha20-Poly1305. The key lives in a separate file, so a database copy alone reveals nothing. Each value is bound to its application and name, so a value moved to another row does not decrypt. On start, Deply checks that the key belongs to the database and refuses to run without it.
+
+Values are given to the container when it starts, never to the build. After a change, the panel offers a restart. Every line an application prints is masked before it leaves the runtime: values that were secret when the container started and have at least 6 characters are replaced.
+
+## Domains
+
+A new domain waits until every address in its DNS is the address of this server. Only then does Caddy learn about it and ask Let's Encrypt for a certificate, so a mistyped or foreign domain never uses up the limits. Deply checks DNS every minute and confirms the certificate by connecting to Caddy and verifying it like a browser would.
+
+Local addresses and health check routes are served on a separate loopback port and cannot be reached through ports 80 and 443. The panel stays on a loopback address; open it through an SSH tunnel.
+
+## Databases
+
+Each database is a separate PostgreSQL 17 container with its own volume, limited to 512 MB of memory and one core. It has no published port. Connecting an application joins the database to the private network of that application and adds an encrypted `DATABASE_URL`; disconnecting removes both. Only applications of the same project can connect, each to one database.
+
+Applications use the role `app`, which owns the database `app` but is not a superuser. The superuser has no password and works only inside the container. Deply never runs administrative commands inside the database of an application.
+
+One worker prepares databases, makes backups and restores them. Its tasks are rows in PostgreSQL, so they continue after a restart. A backup is a compressed `pg_dump`, encrypted while it is written in blocks bound to the backup and their position, so a changed, shortened or reordered file does not open. Backups run every day at 03:00 UTC, and the last 7 of each kind (daily, manual, before a restore) are kept. A missed backup is made after the start, and a failed one is repeated every hour.
+
+Restoring first checks the whole file and loads it into a new database next to the current one. Then Deply disconnects the applications, backs up the current data and swaps the two databases in one transaction. If anything fails earlier, the current data stays in place.
+
+## Live events
+
+`/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
+
+`/api/v1/apps/{id}/logs` is a separate socket with the same checks. It sends the last 500 lines of the live container and then new ones, and moves to the next version after a deployment. Deply does not store these lines: Docker keeps them until the container is removed.
+
+Containers are measured every 10 seconds. The last hour stays in memory and is lost when Deply restarts.
+
+## Recovery
 
 On start, Deply puts interrupted jobs back in the queue, removes unfinished containers, starts missing live applications and reloads the Caddy routes. A PostgreSQL lock allows only one server per database.
 
@@ -54,6 +97,16 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Reverse proxy | Caddy | Automatic HTTPS later, no Docker socket needed |
 | First start | One-time code, loopback only | Nobody else can claim the server first |
 | Git sources | Public repositories on github.com | No SSRF. Private ones come with the GitHub App |
+| Panel | React and Vite, embedded in the binary | One address, no CORS, no Node.js on the server |
+| Panel languages | English and Polish | Chosen from the browser, remembered per device |
+| Unfinished sections | Hidden | No dead links |
+| Versions | Deply numbers them itself | Works without Git tags and writes nothing to GitHub |
+| Live updates | WebSocket | One channel for statuses and logs |
+| Metrics | Last hour in memory | No constant writes to the database |
+| Secret key | A separate file readable only by Deply | A stolen database copy is useless without it |
+| Ports 80 and 443 | `ip_unprivileged_port_start=80` set by the setup script | Works with rootless Docker without firewall rules |
+| Database backups | On the server, encrypted with the secret key | No other service needed. They do not protect against losing the server; copies outside it come later |
+| Restoring a backup | The current state is always backed up first | A wrong choice can be undone |
 | License | AGPL-3.0-only | Hosted modifications stay open |
 | Changes | Pull requests to a protected `main` | Nothing lands without green CI |
 

@@ -25,7 +25,7 @@ const PENDING_IMAGE_CHUNKS: usize = 16;
 type ImageChunk = Result<Bytes, io::Error>;
 
 pub async fn run(runtime: &DockerRuntime, request: BuildRequest) -> Result<String, Failure> {
-    let container = runtime.resource_name(&format!("build-{}", request.deployment_id));
+    let container = runtime.build_container(request.deployment_id);
     let result = timeout(BUILD_TIMEOUT, build(runtime, &container, &request))
         .await
         .unwrap_or_else(|_| {

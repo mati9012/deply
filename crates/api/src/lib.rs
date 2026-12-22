@@ -1,9 +1,16 @@
+mod applications;
 mod auth;
 mod cookie;
+mod databases;
+mod deployments;
+mod domains;
+mod environment;
 mod error;
+mod events;
 mod extract;
 mod guard;
-mod resources;
+mod panel;
+mod projects;
 
 use std::{sync::Arc, time::Duration};
 
@@ -12,10 +19,12 @@ use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderName, HeaderValue, StatusCode, header},
     middleware::{from_fn, from_fn_with_state},
-    routing::{get, post},
+    routing::{delete, get, post, put},
 };
 use deply_auth::{PasswordHasher, PasswordHashingFailed, RateLimiter};
 use deply_database::Database;
+use deply_deployment::{DeploymentEngine, Events};
+use deply_monitoring::{Monitor, ServerUsage};
 use serde_json::{Value, json};
 use tower_http::{set_header::SetResponseHeaderLayer, timeout::TimeoutLayer};
 use url::Url;
@@ -50,20 +59,35 @@ const SECURITY_HEADERS: [(HeaderName, HeaderValue); 5] = [
 #[derive(Clone)]
 pub struct ApiState {
     database: Database,
+    engine: Arc<DeploymentEngine>,
+    events: Events,
+    monitor: Arc<Monitor>,
     hasher: PasswordHasher,
     auth_limiter: Arc<RateLimiter>,
     origin: Arc<str>,
     host: Arc<str>,
+    proxy_port: u16,
 }
 
 impl ApiState {
-    pub fn new(database: Database, public_url: &Url) -> Result<Self, PasswordHashingFailed> {
+    pub fn new(
+        database: Database,
+        engine: Arc<DeploymentEngine>,
+        events: Events,
+        monitor: Arc<Monitor>,
+        public_url: &Url,
+        proxy_port: u16,
+    ) -> Result<Self, PasswordHashingFailed> {
         Ok(Self {
             database,
+            engine,
+            events,
+            monitor,
             hasher: PasswordHasher::new()?,
             auth_limiter: Arc::new(RateLimiter::new(MAX_AUTH_ATTEMPTS, AUTH_WINDOW)),
             origin: public_url.origin().ascii_serialization().into(),
             host: public_url.authority().into(),
+            proxy_port,
         })
     }
 }
@@ -76,24 +100,58 @@ pub fn router(state: ApiState) -> Router {
     let protected = Router::new()
         .route("/auth/logout", post(auth::logout))
         .route("/auth/session", get(auth::session))
-        .route(
-            "/projects",
-            get(resources::list_projects).post(resources::create_project),
-        )
+        .route("/projects", get(projects::list).post(projects::create))
         .route(
             "/projects/{id}/apps",
-            get(resources::list_applications).post(resources::create_application),
+            get(applications::list).post(applications::create),
         )
-        .route("/apps/{id}", get(resources::find_application))
-        .route("/apps/{id}/deploy", post(resources::deploy))
-        .route("/apps/{id}/deployments", get(resources::list_deployments))
-        .route("/deployments/{id}", get(resources::find_deployment))
-        .route("/deployments/{id}/logs", get(resources::list_logs))
+        .route("/apps", get(applications::summarize))
+        .route(
+            "/apps/{id}",
+            get(applications::find).put(applications::update),
+        )
+        .route("/apps/{id}/status", get(applications::status))
+        .route("/apps/{id}/metrics", get(applications::metrics))
+        .route("/apps/{id}/start", post(applications::start))
+        .route("/apps/{id}/stop", post(applications::stop))
+        .route("/apps/{id}/restart", post(applications::restart))
+        .route("/apps/{id}/logs", get(events::application_logs))
+        .route("/apps/{id}/environment", get(environment::list))
+        .route(
+            "/apps/{id}/environment/{name}",
+            put(environment::set).delete(environment::remove),
+        )
+        .route("/apps/{id}/domains", post(domains::add))
+        .route("/domains", get(domains::list))
+        .route("/domains/{id}", delete(domains::remove))
+        .route("/domains/{id}/check", post(domains::check))
+        .route("/projects/{id}/databases", post(databases::create))
+        .route("/databases", get(databases::list))
+        .route("/databases/{id}", get(databases::find))
+        .route(
+            "/databases/{id}/apps/{application_id}",
+            put(databases::connect).delete(databases::disconnect),
+        )
+        .route("/databases/{id}/backups", post(databases::back_up))
+        .route(
+            "/databases/{id}/backups/{backup_id}/restore",
+            post(databases::restore),
+        )
+        .route("/apps/{id}/deploy", post(deployments::create))
+        .route("/apps/{id}/deployments", get(deployments::list))
+        .route("/deployments", get(deployments::recent))
+        .route("/deployments/{id}", get(deployments::find))
+        .route("/deployments/{id}/stages", get(deployments::stages))
+        .route("/deployments/{id}/logs", get(deployments::logs))
+        .route("/deployments/{id}/cancel", post(deployments::cancel))
+        .route("/deployments/{id}/restore", post(deployments::restore))
+        .route("/server", get(server))
+        .route("/ws", get(events::connect))
         .route_layer(from_fn_with_state(state.clone(), guard::require_session));
     let router = Router::new()
         .route("/health", get(health))
         .nest("/api/v1", credentials.merge(protected))
-        .fallback(|| async { ApiError::NotFound })
+        .fallback(panel::serve)
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(from_fn_with_state(
@@ -109,11 +167,15 @@ pub fn router(state: ApiState) -> Router {
     SECURITY_HEADERS
         .into_iter()
         .fold(router, |router, (name, value)| {
-            router.layer(SetResponseHeaderLayer::overriding(name, value))
+            router.layer(SetResponseHeaderLayer::if_not_present(name, value))
         })
 }
 
 async fn health(State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
     state.database.ping().await?;
     Ok(Json(json!({ "status": "ok" })))
+}
+
+async fn server(State(state): State<ApiState>) -> Json<ServerUsage> {
+    Json(state.monitor.server())
 }

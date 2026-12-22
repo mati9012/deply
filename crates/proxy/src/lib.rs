@@ -1,32 +1,54 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+mod public;
 
-use deply_core::{ApplicationId, DeploymentId, HealthPath};
-use deply_runtime::{ContainerRuntime, RuntimeError, ServiceContainer};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr},
+    sync::Arc,
+    time::Duration,
+};
+
+use deply_core::{ApplicationId, DeploymentId, DomainName, HealthPath};
+use deply_runtime::{ContainerRuntime, PublishedPort, RuntimeError, ServiceContainer};
 use reqwest::{Client, header::HOST, redirect::Policy};
 use serde_json::{Value, json};
+use time::OffsetDateTime;
+use tokio::io::sink;
+
+pub use public::{CertificateAuthority, PublicAccess};
 
 const SERVICE_NAME: &str = "proxy";
 const IMAGE: &str =
     "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0";
-const CONTAINER_PORT: u16 = 80;
+const LOCAL_PORT: u16 = 80;
+const PUBLIC_HTTP_PORT: u16 = 8080;
+const PUBLIC_HTTPS_PORT: u16 = 443;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub hostname: String,
-    pub upstream: String,
+    pub upstream: Option<String>,
+    pub visibility: Visibility,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visibility {
+    Local,
+    Public,
 }
 
 pub struct Proxy {
     runtime: Arc<dyn ContainerRuntime>,
     client: Client,
     local_port: u16,
+    public: Option<PublicAccess>,
 }
 
 impl Proxy {
     pub fn new(
         runtime: Arc<dyn ContainerRuntime>,
         local_port: u16,
+        public: Option<PublicAccess>,
     ) -> Result<Self, reqwest::Error> {
         let client = Client::builder()
             .redirect(Policy::none())
@@ -37,19 +59,41 @@ impl Proxy {
             runtime,
             client,
             local_port,
+            public,
         })
     }
 
     pub async fn start(&self) -> Result<(), RuntimeError> {
+        let mut ports = vec![PublishedPort {
+            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            port: self.local_port,
+            container_port: LOCAL_PORT,
+        }];
+        if let Some(public) = &self.public {
+            ports.extend(
+                [
+                    (public.http_port, PUBLIC_HTTP_PORT),
+                    (public.https_port, PUBLIC_HTTPS_PORT),
+                ]
+                .map(|(port, container_port)| PublishedPort {
+                    address: public.bind,
+                    port,
+                    container_port,
+                }),
+            );
+        }
         self.runtime
             .ensure_service(&ServiceContainer {
-                name: SERVICE_NAME,
+                name: SERVICE_NAME.to_owned(),
                 image: IMAGE,
                 command: ["caddy", "run", "--resume"].map(str::to_owned).to_vec(),
-                volumes: HashMap::from([("proxy-config", "/config"), ("proxy-data", "/data")]),
+                volumes: HashMap::from([
+                    ("proxy-config".to_owned(), "/config"),
+                    ("proxy-data".to_owned(), "/data"),
+                ]),
                 capabilities: vec!["NET_BIND_SERVICE".to_owned()],
-                container_port: CONTAINER_PORT,
-                local_port: self.local_port,
+                ports,
+                ..Default::default()
             })
             .await
     }
@@ -61,14 +105,24 @@ impl Proxy {
     }
 
     pub async fn apply(&self, routes: &[Route]) -> Result<(), RuntimeError> {
-        let config = render(routes).to_string();
+        let config = render(routes, self.public.as_ref()).to_string();
         self.runtime
             .execute(
                 SERVICE_NAME,
                 &["caddy", "reload", "--config", "-"],
-                config.as_bytes(),
+                &mut config.as_bytes(),
+                &mut sink(),
             )
             .await
+    }
+
+    #[must_use]
+    pub fn public_address(&self) -> Option<Ipv4Addr> {
+        self.public.as_ref().map(|public| public.address)
+    }
+
+    pub async fn certificate_expiry(&self, hostname: &DomainName) -> Option<OffsetDateTime> {
+        self.public.as_ref()?.certificate_expiry(hostname).await
     }
 
     pub async fn is_healthy(&self, hostname: &str, path: &HealthPath) -> bool {
@@ -86,51 +140,99 @@ pub fn candidate_hostname(id: DeploymentId) -> String {
     format!("{id}.candidate.deply.internal")
 }
 
-fn render(routes: &[Route]) -> Value {
-    let mut rendered: Vec<Value> = routes
+fn render(routes: &[Route], public: Option<&PublicAccess>) -> Value {
+    let mut config = json!({
+        "admin": { "listen": "localhost:2019" },
+        "apps": { "http": { "servers": { "local": {
+            "listen": [format!(":{LOCAL_PORT}")],
+            "automatic_https": { "disable": true },
+            "routes": render_routes(routes, Visibility::Local)
+        } } } }
+    });
+    let has_public_routes = routes
         .iter()
+        .any(|route| route.visibility == Visibility::Public);
+    if let Some(public) = public.filter(|_| has_public_routes) {
+        let mut issuer = json!({ "module": "acme", "ca": public.certificates.directory });
+        if let Some(root) = &public.certificates.directory_root {
+            issuer["trusted_roots_pem_files"] = json!([root]);
+        }
+        let http = &mut config["apps"]["http"];
+        http["http_port"] = json!(PUBLIC_HTTP_PORT);
+        http["https_port"] = json!(PUBLIC_HTTPS_PORT);
+        http["servers"]["public"] = json!({
+            "listen": [format!(":{PUBLIC_HTTPS_PORT}")],
+            "protocols": ["h1", "h2"],
+            "routes": render_routes(routes, Visibility::Public)
+        });
+        config["apps"]["tls"] = json!({
+            "automation": { "policies": [{ "issuers": [issuer] }] }
+        });
+    }
+    config
+}
+
+fn render_routes(routes: &[Route], visibility: Visibility) -> Vec<Value> {
+    routes
+        .iter()
+        .filter(|route| route.visibility == visibility)
         .map(|route| {
+            let handler = match &route.upstream {
+                Some(upstream) => json!({
+                    "handler": "reverse_proxy",
+                    "upstreams": [{ "dial": upstream }]
+                }),
+                None => json!({ "handler": "static_response", "status_code": 503 }),
+            };
             json!({
                 "match": [{ "host": [route.hostname] }],
-                "handle": [{
-                    "handler": "reverse_proxy",
-                    "upstreams": [{ "dial": route.upstream }]
-                }],
+                "handle": [handler],
                 "terminal": true
             })
         })
-        .collect();
-    rendered.push(json!({ "handle": [{ "handler": "static_response", "status_code": 404 }] }));
-    json!({
-        "admin": { "listen": "localhost:2019" },
-        "apps": { "http": { "servers": { "applications": {
-            "listen": [format!(":{CONTAINER_PORT}")],
-            "automatic_https": { "disable": true },
-            "routes": rendered
-        } } } }
-    })
+        .chain([json!({
+            "handle": [{ "handler": "static_response", "status_code": 404 }]
+        })])
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, render};
+    use std::net::Ipv4Addr;
+
+    use super::{PublicAccess, Route, Visibility, render};
 
     #[test]
-    fn routes_known_hosts_and_rejects_everything_else() {
-        let config = render(&[Route {
-            hostname: "web.shop.localhost".to_owned(),
-            upstream: "deply-app-1:3000".to_owned(),
-        }]);
-        let server = &config["apps"]["http"]["servers"]["applications"];
+    fn local_and_public_routes_stay_apart() {
+        let routes = [
+            Route {
+                hostname: "web.shop.localhost".to_owned(),
+                upstream: Some("deply-app-1:3000".to_owned()),
+                visibility: Visibility::Local,
+            },
+            Route {
+                hostname: "shop.example.com".to_owned(),
+                upstream: None,
+                visibility: Visibility::Public,
+            },
+        ];
+        let public = PublicAccess::new(Ipv4Addr::new(203, 0, 113, 10));
+        let config = render(&routes, Some(&public));
+        let servers = &config["apps"]["http"]["servers"];
+        let local = &servers["local"]["routes"];
+        assert_eq!(local[0]["match"][0]["host"][0], "web.shop.localhost");
         assert_eq!(
-            server["routes"][0]["match"][0]["host"][0],
-            "web.shop.localhost"
-        );
-        assert_eq!(
-            server["routes"][0]["handle"][0]["upstreams"][0]["dial"],
+            local[0]["handle"][0]["upstreams"][0]["dial"],
             "deply-app-1:3000"
         );
-        assert_eq!(server["routes"][1]["handle"][0]["status_code"], 404);
+        assert_eq!(local[1]["handle"][0]["status_code"], 404);
+        let public = &servers["public"]["routes"];
+        assert_eq!(public[0]["match"][0]["host"][0], "shop.example.com");
+        assert_eq!(public[0]["handle"][0]["status_code"], 503);
+        assert_eq!(public[1]["handle"][0]["status_code"], 404);
         assert_eq!(config["admin"]["listen"], "localhost:2019");
+
+        let private = render(&routes, None);
+        assert!(private["apps"]["http"]["servers"]["public"].is_null());
     }
 }

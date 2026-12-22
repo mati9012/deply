@@ -2,7 +2,7 @@
 
 [English version](architecture.md)
 
-Deply to modularny monolit: jeden plik wykonywalny z API HTTP i workerem wdrożeń, PostgreSQL na stan i Docker na wszystko, co działa.
+Deply to modularny monolit: jeden plik wykonywalny z panelem, API HTTP i workerem wdrożeń, PostgreSQL na stan i Docker na wszystko, co działa.
 
 ```text
 klient ──> API Deply ──> PostgreSQL (stan, kolejka zadań, audit log)
@@ -20,10 +20,13 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | `auth` | Hasła, tokeny, kody, limity prób |
 | `database` | Migracje i wszystkie zapytania SQL |
 | `git` | Zamiana gałęzi GitHub na commit |
+| `secrets` | Plik klucza i szyfrowanie z uwierzytelnieniem |
 | `runtime` | Trait `ContainerRuntime` i jego implementacja dla Dockera |
 | `proxy` | Konfiguracja Caddy i health checki |
-| `deployment` | Przebieg wdrożenia, ponowienia, odtwarzanie |
+| `deployment` | Przebieg wdrożenia, ponowienia, anulowanie, odtwarzanie, sterowanie aplikacją, zdarzenia na żywo |
+| `monitoring` | Stan aplikacji, historia CPU i pamięci, zużycie serwera |
 | `api` | Trasy HTTP i ochrona żądań |
+| `apps/web` | Panel w React, kompilowany do statycznych plików i wbudowany w plik wykonywalny |
 | `apps/server` | Konfiguracja, polecenia `server` i `setup`, testy e2e |
 
 ## Wdrożenie
@@ -40,7 +43,47 @@ queued → preparing → building → built → starting → health_checking →
 6. Po poprawnej odpowiedzi w ciągu 60 sekund Caddy przenosi publiczną trasę na nowy kontener. Stary działa jeszcze 5 sekund i się zatrzymuje.
 7. Każdy błąd usuwa nowy kontener i zostawia stary. Błędy infrastruktury są ponawiane do 3 razy, a błędy builda i health checku nie.
 
-Zastąpiona wersja ma status `successful`.
+Zastąpiona wersja ma status `successful`. Każde wdrożenie pamięta własny port i ścieżkę health checku, więc nowe ustawienia działają od następnego wdrożenia i nie ruszają działającej wersji.
+
+Deply sam numeruje wersje: `v0.1.0`, `v0.1.1` i tak dalej. Przywrócenie wersji tworzy nowe wdrożenie ze starym numerem wersji i obrazem, które przechodzi od razu z `preparing` do `starting`.
+
+Wdrożenie można anulować do etapu `switching_traffic`. Worker zatrzymuje build albo nowy kontener, a stara wersja działa dalej.
+
+## Panel
+
+Panel działa pod tym samym adresem co API, z polityką dopuszczającą tylko własne skrypty, style i czcionki. Niczego nie wczytuje z innych serwerów. Ekran zakładania konta to osobny adres wypisywany przez `deply setup`, więc żadna publiczna trasa nie zdradza, czy serwer ma już właściciela.
+
+## Środowisko
+
+Zmienne są zapisane jako tekst, a sekrety szyfruje XChaCha20-Poly1305. Klucz leży w osobnym pliku, więc sama kopia bazy niczego nie ujawnia. Każda wartość jest związana z aplikacją i nazwą, więc przeniesiona do innego wiersza nie da się odszyfrować. Przy starcie Deply sprawdza, czy klucz pasuje do bazy, i bez niego nie działa.
+
+Wartości dostaje kontener przy uruchomieniu, a build nigdy. Po zmianie panel proponuje restart. Każda linia wypisana przez aplikację jest maskowana, zanim opuści warstwę kontenerów: znikają wartości, które przy starcie kontenera były sekretami i mają co najmniej 6 znaków.
+
+## Domeny
+
+Nowa domena czeka, aż wszystkie adresy w jej DNS będą adresem tego serwera. Dopiero wtedy Caddy dowiaduje się o niej i prosi Let's Encrypt o certyfikat, więc literówka lub cudza domena nie zużywa limitów. Deply sprawdza DNS co minutę, a certyfikat potwierdza, łącząc się z Caddy i weryfikując go tak jak przeglądarka.
+
+Adresy lokalne i trasy health checków działają na osobnym porcie loopback i nie są dostępne przez porty 80 i 443. Panel zostaje na adresie loopback; otwórz go przez tunel SSH.
+
+## Bazy danych
+
+Każda baza to osobny kontener PostgreSQL 17 z własnym wolumenem, ograniczony do 512 MB pamięci i jednego rdzenia. Nie ma opublikowanego portu. Połączenie aplikacji dołącza bazę do prywatnej sieci tej aplikacji i dodaje zaszyfrowany `DATABASE_URL`; rozłączenie usuwa jedno i drugie. Połączyć można tylko aplikacje z tego samego projektu, każdą z jedną bazą.
+
+Aplikacje używają roli `app`, która jest właścicielem bazy `app`, ale nie jest superużytkownikiem. Superużytkownik nie ma hasła i działa tylko wewnątrz kontenera. Deply nigdy nie wykonuje poleceń administracyjnych wewnątrz bazy aplikacji.
+
+Jeden proces roboczy przygotowuje bazy, tworzy kopie i je przywraca. Jego zadania to wiersze w PostgreSQL, więc po restarcie są kontynuowane. Kopia to skompresowany `pg_dump`, szyfrowany podczas zapisu w blokach związanych z kopią i pozycją, więc zmieniony, skrócony lub przestawiony plik się nie otworzy. Kopie powstają codziennie o 03:00 UTC, a zostaje 7 ostatnich każdego rodzaju (codzienne, ręczne, przed przywróceniem). Pominięta kopia powstaje po starcie, a nieudana jest powtarzana co godzinę.
+
+Przywracanie najpierw sprawdza cały plik i wczytuje go do nowej bazy obok obecnej. Potem Deply rozłącza aplikacje, tworzy kopię obecnych danych i zamienia obie bazy w jednej transakcji. Jeśli wcześniej coś się nie uda, obecne dane zostają na miejscu.
+
+## Zdarzenia na żywo
+
+`/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
+
+`/api/v1/apps/{id}/logs` to osobne połączenie z tymi samymi kontrolami. Wysyła ostatnie 500 linii aktywnego kontenera, potem nowe, a po wdrożeniu przechodzi na kolejną wersję. Deply nie zapisuje tych linii: Docker trzyma je do usunięcia kontenera.
+
+Kontenery są mierzone co 10 sekund. Ostatnia godzina jest w pamięci i znika po restarcie Deply.
+
+## Odtwarzanie
 
 Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone kontenery, uruchamia brakujące aplikacje i ładuje trasy Caddy. Blokada w PostgreSQL pozwala na jeden serwer na bazę.
 
@@ -54,6 +97,16 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Reverse proxy | Caddy | Później automatyczne HTTPS, bez socketu Dockera |
 | Pierwszy start | Jednorazowy kod, tylko loopback | Nikt inny nie przejmie serwera pierwszy |
 | Źródła Git | Publiczne repozytoria na github.com | Brak SSRF. Prywatne dojdą z GitHub App |
+| Panel | React i Vite wbudowane w plik wykonywalny | Jeden adres, bez CORS, bez Node.js na serwerze |
+| Języki panelu | Angielski i polski | Wybór według przeglądarki, pamiętany na urządzeniu |
+| Nieukończone sekcje | Ukryte | Żadnych martwych linków |
+| Wersje | Deply numeruje je sam | Działa bez tagów Git i nic nie zapisuje na GitHubie |
+| Dane na żywo | WebSocket | Jeden kanał na statusy i logi |
+| Metryki | Ostatnia godzina w pamięci | Bez ciągłych zapisów do bazy |
+| Klucz sekretów | Osobny plik dostępny tylko dla Deply | Skradziona kopia bazy jest bez niego bezużyteczna |
+| Porty 80 i 443 | `ip_unprivileged_port_start=80` ustawiane przez skrypt | Działa z rootless Dockerem bez reguł firewalla |
+| Kopie baz | Na serwerze, zaszyfrowane kluczem sekretów | Nie potrzeba innej usługi. Nie chronią przed utratą serwera; kopie poza nim dojdą później |
+| Przywracanie kopii | Zawsze najpierw kopia obecnego stanu | Zły wybór można cofnąć |
 | Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |
 | Zmiany | Pull requesty do chronionego `main` | Nic nie wchodzi bez zielonego CI |
 
