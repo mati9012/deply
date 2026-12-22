@@ -1,0 +1,519 @@
+use std::{
+    io::Write,
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use deply::{Config, GitHub, RuntimeConfig, issue_setup_code, serve};
+use reqwest::{Client, Method, Response, StatusCode, header};
+use serde_json::{Value, json};
+use tokio::{
+    net::TcpListener,
+    task::JoinHandle,
+    time::{Instant, sleep},
+};
+use uuid::Uuid;
+
+const POSTGRES_IMAGE: &str =
+    "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325";
+const GIT_IMAGE: &str = "deply-e2e-git-server";
+const GIT_HOST: &str = "git-server.test";
+const READY_DEADLINE: Duration = Duration::from_secs(60);
+const DEPLOYMENT_DEADLINE: Duration = Duration::from_secs(180);
+pub const OWNER_EMAIL: &str = "owner@example.test";
+pub const OWNER_PASSWORD: &str = "correct horse battery staple";
+
+pub struct Stack {
+    pub instance: String,
+    pub address: SocketAddr,
+    pub proxy_port: u16,
+    postgres_port: u16,
+    git_port: u16,
+    server: Option<JoinHandle<Result<()>>>,
+    client: Client,
+}
+
+impl Stack {
+    pub async fn start() -> Result<Self> {
+        let instance = format!("deply-e2e-{}", &Uuid::new_v4().simple().to_string()[..8]);
+        let mut stack = Self {
+            address: SocketAddr::from((Ipv4Addr::LOCALHOST, free_port().await?)),
+            proxy_port: free_port().await?,
+            postgres_port: free_port().await?,
+            git_port: free_port().await?,
+            server: None,
+            client: Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(20))
+                .build()?,
+            instance,
+        };
+        stack.start_postgres().await?;
+        stack.start_git_server()?;
+        stack.start_server().await?;
+        Ok(stack)
+    }
+
+    async fn start_postgres(&self) -> Result<()> {
+        let name = format!("{}-postgres", self.instance);
+        docker(&[
+            "run",
+            "--detach",
+            "--name",
+            &name,
+            "--env",
+            "POSTGRES_PASSWORD=e2e",
+            "--publish",
+            &format!("127.0.0.1:{}:5432", self.postgres_port),
+            POSTGRES_IMAGE,
+        ])?;
+        let deadline = Instant::now() + READY_DEADLINE;
+        while docker(&[
+            "exec",
+            &name,
+            "pg_isready",
+            "--host",
+            "127.0.0.1",
+            "--username",
+            "postgres",
+        ])
+        .is_err()
+        {
+            ensure!(Instant::now() < deadline, "PostgreSQL did not start");
+            sleep(Duration::from_millis(200)).await;
+        }
+        Ok(())
+    }
+
+    fn start_git_server(&self) -> Result<()> {
+        let context = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/e2e/git-server");
+        docker(&[
+            "build",
+            "--quiet",
+            "--tag",
+            GIT_IMAGE,
+            &context.to_string_lossy(),
+        ])?;
+        let network = format!("{}-build", self.instance);
+        docker(&["network", "create", &network])?;
+        docker(&[
+            "run",
+            "--detach",
+            "--name",
+            &format!("{}-git", self.instance),
+            "--network",
+            &network,
+            "--network-alias",
+            GIT_HOST,
+            "--publish",
+            &format!("127.0.0.1:{0}:{0}", self.git_port),
+            GIT_IMAGE,
+            "busybox-extras",
+            "httpd",
+            "-f",
+            "-p",
+            &self.git_port.to_string(),
+            "-h",
+            "/srv/www",
+        ])?;
+        Ok(())
+    }
+
+    pub fn config(&self) -> Result<Config> {
+        let git_address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.git_port));
+        Ok(Config {
+            listen: self.address,
+            public_url: format!("http://{}", self.address).parse()?,
+            proxy_port: self.proxy_port,
+            database: format!(
+                "postgres://postgres:e2e@127.0.0.1:{}/postgres",
+                self.postgres_port
+            )
+            .parse()?,
+            github: GitHub::new(
+                format!("http://{GIT_HOST}:{}/cgi-bin/git", self.git_port).parse()?,
+                Client::builder().no_proxy().resolve(GIT_HOST, git_address),
+            )?,
+            runtime: RuntimeConfig {
+                instance: self.instance.clone(),
+                socket: docker_socket()?,
+                allows_rootful_docker: true,
+            },
+        })
+    }
+
+    pub async fn start_server(&mut self) -> Result<()> {
+        let listener = TcpListener::bind(self.address).await?;
+        let server = tokio::spawn(serve(self.config()?, listener, std::future::pending()));
+        let deadline = Instant::now() + READY_DEADLINE;
+        loop {
+            if server.is_finished() {
+                server.await??;
+                bail!("the server stopped during startup");
+            }
+            let health = self
+                .client
+                .get(self.url("/health"))
+                .timeout(Duration::from_secs(1))
+                .send()
+                .await;
+            if health.is_ok_and(|response| response.status() == StatusCode::OK) {
+                break;
+            }
+            ensure!(Instant::now() < deadline, "the server did not start");
+            sleep(Duration::from_millis(100)).await;
+        }
+        self.server = Some(server);
+        Ok(())
+    }
+
+    pub async fn crash_server(&mut self) {
+        if let Some(server) = self.server.take() {
+            server.abort();
+            server.await.ok();
+        }
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+
+    pub async fn setup_code(&self) -> Result<String> {
+        let mut output = Vec::new();
+        issue_setup_code(self.config()?, &mut output).await?;
+        let output = String::from_utf8(output)?;
+        let code = output
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("Setup code: "))
+            .with_context(|| format!("no setup code in {output:?}"))?;
+        Ok(code.to_owned())
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Result<Response> {
+        let mut request = self.client.request(method, self.url(path));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        Ok(request.send().await?)
+    }
+
+    pub async fn register(&self) -> Result<Owner<'_>> {
+        let body = json!({
+            "setup_code": self.setup_code().await?,
+            "email": OWNER_EMAIL,
+            "password": OWNER_PASSWORD
+        });
+        let response = self
+            .send(Method::POST, "/api/v1/auth/register", &[], Some(&body))
+            .await?;
+        ensure!(
+            response.status() == StatusCode::CREATED,
+            "registration failed"
+        );
+        Ok(Owner {
+            stack: self,
+            cookie: session_cookie(&response)?,
+        })
+    }
+
+    pub fn publish(&self, repository: &str, dockerfile: &str) -> Result<String> {
+        let mut child = Command::new("docker")
+            .args([
+                "exec",
+                "--interactive",
+                &format!("{}-git", self.instance),
+                "publish",
+                repository,
+                "main",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .context("no standard input")?
+            .write_all(dockerfile.as_bytes())?;
+        let output = child.wait_with_output()?;
+        ensure!(output.status.success(), "the fixture was not published");
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    }
+
+    pub async fn visit(&self, hostname: &str, path: &str) -> Result<(StatusCode, String)> {
+        let response = self
+            .client
+            .get(format!("http://127.0.0.1:{}{path}", self.proxy_port))
+            .header(header::HOST, hostname)
+            .send()
+            .await?;
+        let status = response.status();
+        Ok((status, response.text().await?.trim().to_owned()))
+    }
+
+    pub async fn visit_when_ready(&self, hostname: &str, path: &str) -> Result<String> {
+        let deadline = Instant::now() + READY_DEADLINE;
+        loop {
+            let (status, body) = self.visit(hostname, path).await?;
+            if status == StatusCode::OK {
+                return Ok(body);
+            }
+            ensure!(Instant::now() < deadline, "{hostname} stays at {status}");
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    pub fn query(&self, sql: &str) -> Result<String> {
+        docker(&[
+            "exec",
+            &format!("{}-postgres", self.instance),
+            "psql",
+            "--username",
+            "postgres",
+            "--tuples-only",
+            "--no-align",
+            "--command",
+            sql,
+        ])
+    }
+
+    pub fn application_containers(&self) -> Result<Vec<String>> {
+        self.containers("app")
+    }
+
+    pub fn containers(&self, role: &str) -> Result<Vec<String>> {
+        let names = docker(&[
+            "ps",
+            "--all",
+            "--filter",
+            &format!("label=deply.instance={}", self.instance),
+            "--filter",
+            &format!("label=deply.role={role}"),
+            "--format",
+            "{{.Names}}",
+        ])?;
+        Ok(names.lines().map(str::to_owned).collect())
+    }
+}
+
+impl Drop for Stack {
+    fn drop(&mut self) {
+        if let Some(server) = self.server.take() {
+            server.abort();
+        }
+        let filter = format!("name={}", self.instance);
+        remove_all(
+            &["ps", "--all", "--quiet", "--filter", &filter],
+            &["rm", "--force", "--volumes"],
+        );
+        remove_all(
+            &["network", "ls", "--quiet", "--filter", &filter],
+            &["network", "rm"],
+        );
+        remove_all(
+            &["volume", "ls", "--quiet", "--filter", &filter],
+            &["volume", "rm"],
+        );
+        let images = format!("reference={}/*", self.instance);
+        remove_all(
+            &["images", "--quiet", "--filter", &images],
+            &["rmi", "--force"],
+        );
+    }
+}
+
+fn remove_all(list: &[&str], remove: &[&str]) {
+    let found = docker(list).unwrap_or_default();
+    let targets: Vec<&str> = found.lines().collect();
+    if !targets.is_empty()
+        && let Err(error) = docker(&[remove, &targets].concat())
+    {
+        eprintln!("cleanup failed: {error}");
+    }
+}
+
+pub struct Owner<'a> {
+    pub stack: &'a Stack,
+    pub cookie: String,
+}
+
+impl Owner<'_> {
+    pub async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Response> {
+        self.stack
+            .send(method, path, &[("cookie", &self.cookie)], body)
+            .await
+    }
+
+    pub async fn get(&self, path: &str) -> Result<Value> {
+        let response = self.call(Method::GET, path, None).await?;
+        ensure!(response.status() == StatusCode::OK, "GET {path} failed");
+        Ok(response.json().await?)
+    }
+
+    pub async fn create(&self, path: &str, body: &Value) -> Result<Value> {
+        let response = self.call(Method::POST, path, Some(body)).await?;
+        let status = response.status();
+        let created: Value = response.json().await?;
+        ensure!(
+            status == StatusCode::CREATED,
+            "POST {path} failed: {created}"
+        );
+        Ok(created)
+    }
+
+    pub async fn create_application(
+        &self,
+        project_id: &str,
+        name: &str,
+        repository: &str,
+    ) -> Result<Value> {
+        self.create(
+            &format!("/api/v1/projects/{project_id}/apps"),
+            &json!({
+                "name": name,
+                "repository": repository,
+                "branch": "main",
+                "port": 3000,
+                "health_path": "/health",
+                "memory_mb": 128,
+                "cpu_millis": 500
+            }),
+        )
+        .await
+    }
+
+    pub async fn request_deployment(&self, application_id: &str) -> Result<String> {
+        let response = self
+            .call(
+                Method::POST,
+                &format!("/api/v1/apps/{application_id}/deploy"),
+                None,
+            )
+            .await?;
+        ensure!(
+            response.status() == StatusCode::ACCEPTED,
+            "deployment was not accepted"
+        );
+        text(&response.json().await?, "id")
+    }
+
+    pub async fn wait_for_status(&self, deployment_id: &str, wanted: &[&str]) -> Result<Value> {
+        let deadline = Instant::now() + DEPLOYMENT_DEADLINE;
+        loop {
+            let deployment = self
+                .get(&format!("/api/v1/deployments/{deployment_id}"))
+                .await?;
+            if wanted.contains(&text(&deployment, "status")?.as_str()) {
+                return Ok(deployment);
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "deployment is stuck: {deployment}\n{}",
+                self.logs(deployment_id).await?
+            );
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    pub async fn deploy(&self, application_id: &str) -> Result<Value> {
+        let id = self.request_deployment(application_id).await?;
+        self.wait_for_status(&id, &["live", "failed"]).await
+    }
+
+    pub async fn deploy_live(&self, application_id: &str) -> Result<Value> {
+        let deployment = self.deploy(application_id).await?;
+        ensure!(
+            deployment["status"] == "live",
+            "deployment failed: {deployment}\n{}",
+            self.logs(&text(&deployment, "id")?).await?
+        );
+        Ok(deployment)
+    }
+
+    pub async fn logs(&self, deployment_id: &str) -> Result<String> {
+        let lines = self
+            .get(&format!("/api/v1/deployments/{deployment_id}/logs"))
+            .await?;
+        Ok(lines
+            .as_array()
+            .context("logs are not a list")?
+            .iter()
+            .filter_map(|line| line["message"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+}
+
+pub fn text(value: &Value, key: &str) -> Result<String> {
+    value[key]
+        .as_str()
+        .map(str::to_owned)
+        .with_context(|| format!("{key} is missing in {value}"))
+}
+
+pub fn session_cookie(response: &Response) -> Result<String> {
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .context("no session cookie")?
+        .to_str()?;
+    Ok(cookie.split(';').next().unwrap_or_default().to_owned())
+}
+
+pub fn website(version: &str) -> String {
+    format!(
+        "FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+RUN mkdir /www && echo ok > /www/health && echo {version} > /www/index.html
+CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]
+"
+    )
+}
+
+pub fn docker(arguments: &[&str]) -> Result<String> {
+    let output = Command::new("docker").args(arguments).output()?;
+    ensure!(
+        output.status.success(),
+        "docker {} failed: {}",
+        arguments.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+pub fn is_rootless() -> Result<bool> {
+    Ok(docker(&["info", "--format", "{{.SecurityOptions}}"])?.contains("name=rootless"))
+}
+
+fn docker_socket() -> Result<PathBuf> {
+    let host = std::env::var("DOCKER_HOST").or_else(|_| {
+        docker(&[
+            "context",
+            "inspect",
+            "--format",
+            "{{.Endpoints.docker.Host}}",
+        ])
+    })?;
+    host.strip_prefix("unix://")
+        .map(PathBuf::from)
+        .context("the tests need Docker on a Unix socket")
+}
+
+async fn free_port() -> Result<u16> {
+    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await?
+        .local_addr()?
+        .port())
+}

@@ -1,0 +1,95 @@
+use deply_core::{
+    ApplicationId, BranchName, CommitSha, DeploymentId, DeploymentStatus, HealthPath, ProjectId,
+    RepositoryName, ResourceLimits, Slug, UserId,
+};
+use serde::Serialize;
+use sqlx::FromRow;
+use time::OffsetDateTime;
+
+#[derive(Clone, Debug, FromRow)]
+pub struct SessionRecord {
+    pub user_id: UserId,
+    pub email: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct ProjectRecord {
+    pub id: ProjectId,
+    pub name: Slug,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+pub struct NewApplication {
+    pub project_id: ProjectId,
+    pub name: Slug,
+    pub repository: RepositoryName,
+    pub branch: BranchName,
+    pub port: u16,
+    pub health_path: HealthPath,
+    pub limits: ResourceLimits,
+}
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct ApplicationRecord {
+    pub id: ApplicationId,
+    pub project_id: ProjectId,
+    pub project_name: Slug,
+    pub name: Slug,
+    pub repository: RepositoryName,
+    pub branch: BranchName,
+    pub port: i32,
+    pub health_path: HealthPath,
+    pub memory_mb: i32,
+    pub cpu_millis: i32,
+    pub live_deployment_id: Option<DeploymentId>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+impl ApplicationRecord {
+    #[must_use]
+    pub fn limits(&self) -> ResourceLimits {
+        ResourceLimits {
+            memory_mb: self.memory_mb,
+            cpu_millis: self.cpu_millis,
+        }
+    }
+
+    #[must_use]
+    pub fn hostname(&self) -> String {
+        format!("{}.{}.localhost", self.name, self.project_name)
+    }
+}
+
+#[derive(Debug, FromRow)]
+pub struct LiveApplication {
+    #[sqlx(flatten)]
+    pub application: ApplicationRecord,
+    pub deployment_id: DeploymentId,
+    pub image_id: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct DeploymentRecord {
+    pub id: DeploymentId,
+    pub application_id: ApplicationId,
+    pub number: i32,
+    pub status: DeploymentStatus,
+    pub commit_sha: Option<CommitSha>,
+    pub image_id: Option<String>,
+    pub failure_code: Option<String>,
+    pub failure_message: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct DeploymentLogRecord {
+    pub id: i64,
+    pub message: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}

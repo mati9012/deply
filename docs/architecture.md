@@ -1,0 +1,60 @@
+# Architecture
+
+[Polska wersja](architecture.pl.md)
+
+Deply is a modular monolith: one binary with an HTTP API and a deployment worker, PostgreSQL for state, and Docker for everything that runs.
+
+```text
+client ──> Deply API ──> PostgreSQL (state, job queue, audit log)
+                              │
+                       deployment worker ──> BuildKit sandbox ──> image
+                              │
+visitor ──> Caddy ──> application container (private network)
+```
+
+## Crates
+
+| Crate | Responsibility |
+| --- | --- |
+| `core` | Identifiers, validated values, deployment state machine |
+| `auth` | Password hashing, tokens, setup codes, attempt limits |
+| `database` | Migrations and every SQL query |
+| `git` | Resolves a GitHub branch to a commit |
+| `runtime` | `ContainerRuntime` trait and its Docker implementation |
+| `proxy` | Caddy configuration and health probes |
+| `deployment` | Pipeline, retries, recovery |
+| `api` | HTTP routes and request guards |
+| `apps/server` | Configuration, the `server` and `setup` commands, end-to-end tests |
+
+## Deployment
+
+```text
+queued → preparing → building → built → starting → health_checking → switching_traffic → live
+```
+
+1. The API stores the deployment and its job in one transaction. A unique index allows one active deployment per application.
+2. The worker resolves the branch to a commit through GitHub.
+3. BuildKit clones that commit and builds it inside a disposable container. The repository never touches the server's disk outside the sandbox.
+4. The image is streamed into Docker and from then on identified by its content ID.
+5. The container starts on the application's private network. Caddy gets a temporary route with an unguessable host name, used only for the health check.
+6. After a successful response within 60 seconds, Caddy moves the public route to the new container. The old one keeps running for 5 more seconds, then stops.
+7. Any failure removes the new container and leaves the old one live. Infrastructure errors are retried up to 3 times. Build and health check failures are not.
+
+A version that has been replaced has the status `successful`.
+
+On start, Deply puts interrupted jobs back in the queue, removes unfinished containers, starts missing live applications and reloads the Caddy routes. A PostgreSQL lock allows only one server per database.
+
+## Decisions
+
+| Decision | Choice | Reason |
+| --- | --- | --- |
+| Docker access | Rootless Docker | The `docker` group is equivalent to root |
+| Builds | A disposable BuildKit container per build | Isolation matters more than build cache |
+| Build network | Internet access on a separate network | Builds need to download dependencies |
+| Reverse proxy | Caddy | Automatic HTTPS later, no Docker socket needed |
+| First start | One-time code, loopback only | Nobody else can claim the server first |
+| Git sources | Public repositories on github.com | No SSRF. Private ones come with the GitHub App |
+| License | AGPL-3.0-only | Hosted modifications stay open |
+| Changes | Pull requests to a protected `main` | Nothing lands without green CI |
+
+Rootless BuildKit inside rootless Docker needs at least 165536 subordinate user IDs. `scripts/setup-rootless-docker.sh` adds them.

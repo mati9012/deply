@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+repository="/srv/git/$1.git"
+branch="$2"
+worktree="$(mktemp -d)"
+cat > "$worktree/Dockerfile"
+if [ ! -d "$repository" ]; then
+    git init --quiet --bare --initial-branch=main "$repository"
+fi
+cd "$worktree"
+git init --quiet --initial-branch="$branch"
+git add Dockerfile
+git commit --quiet --message "Publish"
+git push --quiet --force "$repository" "$branch"
+git rev-parse HEAD

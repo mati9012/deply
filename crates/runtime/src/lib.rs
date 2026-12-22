@@ -1,0 +1,94 @@
+mod docker;
+mod lines;
+
+use std::{collections::HashMap, path::PathBuf};
+
+use async_trait::async_trait;
+use deply_core::{ApplicationId, CommitSha, DeploymentId, Failure, ResourceLimits};
+use tokio::sync::mpsc;
+
+pub use docker::DockerRuntime;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeError {
+    #[error("the container runtime rejected a request")]
+    Docker(#[from] bollard::errors::Error),
+    #[error("Docker runs as root; use rootless Docker or set DEPLY_ALLOW_ROOTFUL_DOCKER=true")]
+    RootfulDocker,
+    #[error("command in container {container} failed: {output}")]
+    CommandFailed { container: String, output: String },
+}
+
+impl From<RuntimeError> for Failure {
+    fn from(error: RuntimeError) -> Self {
+        tracing::error!(error = ?error, "container runtime error");
+        Self::transient(
+            "runtime_unavailable",
+            "The container runtime did not complete the operation.",
+        )
+    }
+}
+
+pub struct RuntimeConfig {
+    pub instance: String,
+    pub socket: PathBuf,
+    pub allows_rootful_docker: bool,
+}
+
+pub struct BuildRequest {
+    pub deployment_id: DeploymentId,
+    pub clone_url: String,
+    pub commit: CommitSha,
+    pub log: mpsc::Sender<String>,
+}
+
+pub struct ApplicationContainer {
+    pub deployment_id: DeploymentId,
+    pub application_id: ApplicationId,
+    pub image_id: String,
+    pub port: i32,
+    pub limits: ResourceLimits,
+}
+
+pub struct ServiceContainer {
+    pub name: &'static str,
+    pub image: &'static str,
+    pub command: Vec<String>,
+    pub volumes: HashMap<&'static str, &'static str>,
+    pub capabilities: Vec<String>,
+    pub container_port: u16,
+    pub local_port: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerState {
+    Running,
+    Exited { code: i64 },
+    Missing,
+}
+
+#[async_trait]
+pub trait ContainerRuntime: Send + Sync {
+    async fn prepare(&self) -> Result<(), RuntimeError>;
+    async fn build(&self, request: BuildRequest) -> Result<String, Failure>;
+    async fn start_application(&self, container: &ApplicationContainer)
+    -> Result<(), RuntimeError>;
+    async fn application_state(&self, id: DeploymentId) -> Result<ContainerState, RuntimeError>;
+    async fn application_logs(&self, id: DeploymentId) -> Result<Vec<String>, RuntimeError>;
+    async fn keep_application_running(&self, id: DeploymentId) -> Result<(), RuntimeError>;
+    async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
+    async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError>;
+    async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError>;
+    async fn connect_service(
+        &self,
+        service: &'static str,
+        application_id: ApplicationId,
+    ) -> Result<(), RuntimeError>;
+    async fn execute(
+        &self,
+        service: &'static str,
+        command: &[&str],
+        input: &[u8],
+    ) -> Result<(), RuntimeError>;
+    fn application_host(&self, id: DeploymentId) -> String;
+}

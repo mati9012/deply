@@ -1,0 +1,152 @@
+use axum::{
+    Json,
+    extract::rejection::{JsonRejection, PathRejection, QueryRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use deply_auth::PasswordHashingFailed;
+use deply_core::InvalidValue;
+use deply_database::DatabaseError;
+use serde_json::json;
+
+#[derive(Debug)]
+pub enum ApiError {
+    InvalidRequest(String),
+    InvalidCredentials,
+    InvalidSetupCode,
+    Unauthenticated,
+    ForeignRequest,
+    NotFound,
+    MethodNotAllowed,
+    AlreadyExists,
+    DeploymentInProgress,
+    BodyTooLarge,
+    UnsupportedMediaType,
+    TooManyAttempts,
+    Internal,
+}
+
+impl ApiError {
+    fn parts(self) -> (StatusCode, &'static str, String) {
+        let (status, code, message) = match self {
+            Self::InvalidRequest(message) => {
+                return (StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message);
+            }
+            Self::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "invalid_credentials",
+                "The email or password is wrong.",
+            ),
+            Self::InvalidSetupCode => (
+                StatusCode::FORBIDDEN,
+                "invalid_setup_code",
+                "The setup code is wrong or expired. Run \"deply setup\" on the server to get a new one.",
+            ),
+            Self::Unauthenticated => (
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated",
+                "Sign in to continue.",
+            ),
+            Self::ForeignRequest => (
+                StatusCode::FORBIDDEN,
+                "foreign_request",
+                "This request did not come from the Deply address.",
+            ),
+            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "This does not exist."),
+            Self::MethodNotAllowed => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "method_not_allowed",
+                "This method is not supported here.",
+            ),
+            Self::AlreadyExists => (
+                StatusCode::CONFLICT,
+                "already_exists",
+                "This name is already in use.",
+            ),
+            Self::DeploymentInProgress => (
+                StatusCode::CONFLICT,
+                "deployment_in_progress",
+                "Another deployment of this application is in progress.",
+            ),
+            Self::BodyTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "body_too_large",
+                "The request is too large.",
+            ),
+            Self::UnsupportedMediaType => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "Send the request as application/json.",
+            ),
+            Self::TooManyAttempts => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_attempts",
+                "Too many attempts. Wait a minute and try again.",
+            ),
+            Self::Internal => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "Something went wrong on the server.",
+            ),
+        };
+        (status, code, message.to_owned())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code, message) = self.parts();
+        let body = json!({ "error": { "code": code, "message": message } });
+        (status, Json(body)).into_response()
+    }
+}
+
+impl From<DatabaseError> for ApiError {
+    fn from(error: DatabaseError) -> Self {
+        match error {
+            DatabaseError::NotFound => Self::NotFound,
+            DatabaseError::AlreadyExists => Self::AlreadyExists,
+            DatabaseError::InvalidSetupCode => Self::InvalidSetupCode,
+            DatabaseError::DeploymentInProgress => Self::DeploymentInProgress,
+            other => {
+                tracing::error!(error = ?other, "database error");
+                Self::Internal
+            }
+        }
+    }
+}
+
+impl From<PasswordHashingFailed> for ApiError {
+    fn from(_: PasswordHashingFailed) -> Self {
+        tracing::error!("password hashing failed");
+        Self::Internal
+    }
+}
+
+impl From<InvalidValue> for ApiError {
+    fn from(error: InvalidValue) -> Self {
+        Self::InvalidRequest(error.to_string())
+    }
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(rejection: JsonRejection) -> Self {
+        match rejection.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => Self::BodyTooLarge,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => Self::UnsupportedMediaType,
+            _ => Self::InvalidRequest(rejection.body_text()),
+        }
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(_: PathRejection) -> Self {
+        Self::NotFound
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(rejection: QueryRejection) -> Self {
+        Self::InvalidRequest(rejection.body_text())
+    }
+}

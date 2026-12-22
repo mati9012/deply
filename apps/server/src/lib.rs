@@ -1,0 +1,64 @@
+mod config;
+
+use std::{io::Write, net::SocketAddr, sync::Arc};
+
+use anyhow::{Context, Result};
+use deply_api::{ApiState, router};
+use deply_auth::{generate_setup_code, hash_setup_code};
+use deply_database::Database;
+use deply_deployment::DeploymentEngine;
+use deply_proxy::Proxy;
+use deply_runtime::{ContainerRuntime, DockerRuntime};
+use tokio::net::TcpListener;
+
+pub use config::Config;
+pub use deply_git::GitHub;
+pub use deply_runtime::RuntimeConfig;
+
+pub async fn serve(
+    config: Config,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let database = Database::connect(config.database).await?;
+    let _lock = database.lock_server().await?;
+    let runtime: Arc<dyn ContainerRuntime> =
+        Arc::new(DockerRuntime::connect(config.runtime).await?);
+    let engine = DeploymentEngine::new(
+        database.clone(),
+        config.github,
+        Arc::clone(&runtime),
+        Proxy::new(runtime, config.proxy_port)?,
+    );
+    engine.recover().await?;
+    let application = router(ApiState::new(database, &config.public_url)?);
+    tracing::info!(address = %listener.local_addr()?, "Deply is ready");
+    let server = axum::serve(
+        listener,
+        application.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown);
+    tokio::select! {
+        result = server => result.context("the HTTP server stopped"),
+        () = engine.run() => Ok(()),
+    }
+}
+
+pub async fn issue_setup_code(config: Config, output: &mut impl Write) -> Result<()> {
+    let database = Database::connect(config.database).await?;
+    let code = generate_setup_code()?;
+    if database
+        .replace_setup_code(&hash_setup_code(code.expose()))
+        .await?
+    {
+        writeln!(
+            output,
+            "Setup code: {}\nIt works once and expires in 10 minutes.\nOpen: {}",
+            code.expose(),
+            config.public_url
+        )?;
+    } else {
+        writeln!(output, "This server already has an owner account.")?;
+    }
+    Ok(())
+}

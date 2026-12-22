@@ -1,0 +1,80 @@
+# Deply
+
+**Deploy your apps. Not your infrastructure.**
+
+[Polska wersja](README.pl.md)
+
+Deply is a self-hosted deployment platform for your own VPS. Point it at a Git repository with a Dockerfile and it builds the image in a sandbox, starts the container, waits for its health check and only then sends it traffic.
+
+> Deply is in early development. The core works and is tested end to end, but there is no installer, web panel or HTTPS yet. Do not run it in production.
+
+## What works today
+
+- Owner account created with a one-time code, sessions and an audit log
+- Projects and applications
+- Deployments from public GitHub repositories with a Dockerfile
+- Builds in a disposable, unprivileged BuildKit container with CPU, memory and time limits
+- Zero-downtime switching: a version that fails its health check never receives traffic
+- Deployment history and build logs
+- Recovery of applications and interrupted deployments after a restart
+
+## Not built yet
+
+Web panel, live log streaming, environment variables and secrets, private repositories, webhooks, domains and HTTPS, databases, rollback, metrics, stop and delete actions, and the installer.
+
+## Run it locally
+
+You need Rust, Docker and `openssl`. On Ubuntu, `scripts/setup-rootless-docker.sh` replaces the system Docker service with rootless Docker, so do not run it on a machine that already hosts containers.
+
+1. Copy `.env.example` to `.env`. Put the same password in `DEPLY_POSTGRES_PASSWORD` and `DATABASE_URL`. `openssl rand -hex 24` makes a good one.
+2. Set `DEPLY_DOCKER_SOCKET`, for example to `/run/user/1000/docker.sock`. Docker Desktop is not rootless, so on a development machine also set `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
+3. Start PostgreSQL and the server:
+
+```bash
+docker compose up --detach --wait
+set -a && source .env && set +a && cargo run -- server
+```
+
+4. In another terminal, create a setup code:
+
+```bash
+set -a && source .env && set +a && cargo run -- setup
+```
+
+5. Create the owner account and deploy something:
+
+```bash
+API=http://localhost:8080/api/v1
+JSON='content-type: application/json'
+curl -c cookies -H "$JSON" $API/auth/register -d '{"setup_code":"CODE","email":"you@example.com","password":"at least 12 characters"}'
+curl -b cookies -H "$JSON" $API/projects -d '{"name":"demo"}'
+curl -b cookies -H "$JSON" $API/projects/PROJECT_ID/apps -d '{"name":"whoami","repository":"traefik/whoami","branch":"master","port":80,"health_path":"/health"}'
+curl -b cookies -X POST $API/apps/APP_ID/deploy
+curl -b cookies $API/deployments/DEPLOYMENT_ID
+curl -H 'Host: whoami.demo.localhost' http://localhost:8081
+```
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Server health |
+| POST | `/api/v1/auth/register` | Create the owner account |
+| POST | `/api/v1/auth/login` | Sign in |
+| POST | `/api/v1/auth/logout` | Sign out |
+| GET | `/api/v1/auth/session` | Current session |
+| GET, POST | `/api/v1/projects` | List and create projects |
+| GET, POST | `/api/v1/projects/{id}/apps` | List and create applications |
+| GET | `/api/v1/apps/{id}` | Application details |
+| POST | `/api/v1/apps/{id}/deploy` | Deploy, with an optional `Idempotency-Key` |
+| GET | `/api/v1/apps/{id}/deployments` | Deployment history |
+| GET | `/api/v1/deployments/{id}` | Deployment details |
+| GET | `/api/v1/deployments/{id}/logs?after=0` | Deployment log |
+
+## More
+
+- [Architecture and decisions](docs/architecture.md)
+- [Security](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
+
+Licensed under [AGPL-3.0-only](LICENSE).

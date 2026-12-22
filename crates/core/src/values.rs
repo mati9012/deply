@@ -1,0 +1,226 @@
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("{0}")]
+pub struct InvalidValue(&'static str);
+
+macro_rules! validated_text {
+    ($name:ident, $is_valid:path, $message:literal) => {
+        #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+        #[serde(try_from = "String", into = "String")]
+        #[sqlx(transparent)]
+        pub struct $name(String);
+
+        impl $name {
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = InvalidValue;
+
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                if $is_valid(&value) {
+                    Ok(Self(value))
+                } else {
+                    Err(InvalidValue($message))
+                }
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self {
+                value.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(&self.0)
+            }
+        }
+    };
+}
+
+validated_text!(
+    Slug,
+    is_slug,
+    "Use 1 to 40 lowercase letters, digits or hyphens, starting and ending with a letter or digit."
+);
+validated_text!(
+    RepositoryName,
+    is_repository_name,
+    "Use a GitHub repository in the form owner/name."
+);
+validated_text!(
+    BranchName,
+    is_branch_name,
+    "This is not a valid branch name."
+);
+validated_text!(
+    HealthPath,
+    is_health_path,
+    "Use a path that starts with / and contains only letters, digits and - _ . / characters."
+);
+validated_text!(CommitSha, is_commit_sha, "This is not a full commit SHA.");
+validated_text!(
+    EmailAddress,
+    is_email,
+    "Enter a valid lowercase email address."
+);
+
+fn is_slug(value: &str) -> bool {
+    (1..=40).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+}
+
+fn is_repository_name(value: &str) -> bool {
+    let Some((owner, name)) = value.split_once('/') else {
+        return false;
+    };
+    is_repository_owner(owner)
+        && (1..=100).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        && name != "."
+        && name != ".."
+        && !name.to_ascii_lowercase().ends_with(".git")
+}
+
+fn is_repository_owner(owner: &str) -> bool {
+    (1..=39).contains(&owner.len())
+        && owner
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !owner.starts_with('-')
+}
+
+fn is_branch_name(value: &str) -> bool {
+    (1..=200).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_./".contains(&byte))
+        && !value.starts_with(['-', '/', '.'])
+        && !value.ends_with(['/', '.'])
+        && !value.contains("..")
+        && !value.contains("//")
+}
+
+fn is_health_path(value: &str) -> bool {
+    (1..=200).contains(&value.len())
+        && value.starts_with('/')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_./".contains(&byte))
+        && !value.contains("..")
+        && !value.contains("//")
+}
+
+fn is_commit_sha(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_email(value: &str) -> bool {
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    value.len() <= 254
+        && !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && !byte.is_ascii_uppercase())
+        && !domain.contains('@')
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceLimits {
+    pub memory_mb: i32,
+    pub cpu_millis: i32,
+}
+
+impl ResourceLimits {
+    pub fn new(memory_mb: i32, cpu_millis: i32) -> Result<Self, InvalidValue> {
+        if !(64..=65536).contains(&memory_mb) {
+            return Err(InvalidValue("Memory must be between 64 and 65536 MB."));
+        }
+        if !(100..=64000).contains(&cpu_millis) {
+            return Err(InvalidValue(
+                "CPU must be between 100 and 64000 thousandths of a core.",
+            ));
+        }
+        Ok(Self {
+            memory_mb,
+            cpu_millis,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_branch_name, is_email, is_health_path, is_repository_name, is_slug};
+
+    #[test]
+    fn accepts_ordinary_values() {
+        assert!(is_slug("my-app"));
+        assert!(is_repository_name("traefik/whoami"));
+        assert!(is_repository_name("user/my_app.js"));
+        assert!(is_branch_name("feature/new-login"));
+        assert!(is_health_path("/health"));
+        assert!(is_health_path("/"));
+        assert!(is_email("owner@example.com"));
+    }
+
+    #[test]
+    fn rejects_repositories_that_could_leave_github() {
+        for value in [
+            "https://github.com/a/b",
+            "a/b/c",
+            "../etc",
+            "a/..",
+            "a/b#main",
+            "a/b?x=1",
+            "a@evil.com/b",
+            "a:b/c",
+            "a/b.git",
+            "a/b c",
+            "",
+        ] {
+            assert!(!is_repository_name(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn rejects_injection_in_paths_branches_and_names() {
+        for value in [
+            "health",
+            "/a b",
+            "/a\r\nHost: x",
+            "/../admin",
+            "//evil.com",
+            "/a?b",
+        ] {
+            assert!(!is_health_path(value), "{value}");
+        }
+        for value in ["--upload-pack=x", "a..b", "a b", "a\nb", "a:b", "/a"] {
+            assert!(!is_branch_name(value), "{value}");
+        }
+        for value in ["-a", "a-", "A", "a.b", "a/b", ""] {
+            assert!(!is_slug(value), "{value}");
+        }
+    }
+}

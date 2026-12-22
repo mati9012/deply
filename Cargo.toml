@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "AGPL-3.0-only"
+repository = "https://github.com/mati9012/deply"
+publish = false
+
+[workspace.dependencies]
+deply-api = { path = "crates/api" }
+deply-auth = { path = "crates/auth" }
+deply-core = { path = "crates/core" }
+deply-database = { path = "crates/database" }
+deply-deployment = { path = "crates/deployment" }
+deply-git = { path = "crates/git" }
+deply-proxy = { path = "crates/proxy" }
+deply-runtime = { path = "crates/runtime" }
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+async-trait = "0.1.92"
+axum = { version = "0.8.9", features = ["macros"] }
+bollard = "0.22.0"
+bytes = "1.12.2"
+futures-util = "0.3.34"
+getrandom = "0.4"
+hex = "0.4.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "uuid", "time"] }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tower-http = { version = "0.7.1", features = ["set-header", "timeout"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+warnings = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+panic = "deny"
+print_stdout = "deny"
+unwrap_used = "deny"
+
+[profile.dev]
+debug = "line-tables-only"

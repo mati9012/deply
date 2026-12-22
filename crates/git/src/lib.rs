@@ -1,0 +1,170 @@
+use std::time::Duration;
+
+use deply_core::{BranchName, CommitSha, Failure, RepositoryName};
+use reqwest::{Client, ClientBuilder, StatusCode, redirect::Policy};
+use url::Url;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_REFS_BYTES: usize = 16 * 1024 * 1024;
+const ORIGIN: &str = "https://github.com";
+const LENGTH_PREFIX: usize = 4;
+const USER_AGENT: &str = concat!("deply/", env!("CARGO_PKG_VERSION"));
+
+#[derive(Clone)]
+pub struct GitHub {
+    client: Client,
+    origin: Url,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum GitHubError {
+    #[error("the GitHub address is invalid")]
+    Origin(#[from] url::ParseError),
+    #[error("the GitHub client could not be created")]
+    Client(#[from] reqwest::Error),
+}
+
+impl GitHub {
+    pub fn connect() -> Result<Self, GitHubError> {
+        Ok(Self::new(ORIGIN.parse()?, Client::builder())?)
+    }
+
+    pub fn new(origin: Url, client: ClientBuilder) -> Result<Self, reqwest::Error> {
+        let client = client
+            .redirect(Policy::none())
+            .timeout(REQUEST_TIMEOUT)
+            .user_agent(USER_AGENT)
+            .build()?;
+        Ok(Self { client, origin })
+    }
+
+    #[must_use]
+    pub fn clone_url(&self, repository: &RepositoryName) -> String {
+        format!(
+            "{}/{repository}.git",
+            self.origin.as_str().trim_end_matches('/')
+        )
+    }
+
+    pub async fn resolve_commit(
+        &self,
+        repository: &RepositoryName,
+        branch: &BranchName,
+    ) -> Result<CommitSha, Failure> {
+        let url = format!(
+            "{}/info/refs?service=git-upload-pack",
+            self.clone_url(repository)
+        );
+        let mut response = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| unreachable())?;
+        match response.status() {
+            StatusCode::OK => {}
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+                return Err(Failure::permanent(
+                    "repository_not_found",
+                    format!("{repository} does not exist on GitHub or is private."),
+                ));
+            }
+            status if status.is_redirection() => {
+                return Err(Failure::permanent(
+                    "repository_moved",
+                    format!("{repository} was renamed or moved. Use its current name."),
+                ));
+            }
+            _ => return Err(unreachable()),
+        }
+        let mut advertisement = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| unreachable())? {
+            if advertisement.len() + chunk.len() > MAX_REFS_BYTES {
+                return Err(Failure::permanent(
+                    "repository_too_large",
+                    format!("{repository} has too many branches and tags."),
+                ));
+            }
+            advertisement.extend_from_slice(&chunk);
+        }
+        find_branch(&advertisement, branch).ok_or_else(|| {
+            Failure::permanent(
+                "branch_not_found",
+                format!("{repository} has no branch named {branch}."),
+            )
+        })
+    }
+}
+
+fn unreachable() -> Failure {
+    Failure::transient("github_unavailable", "GitHub did not respond correctly.")
+}
+
+fn find_branch(advertisement: &[u8], branch: &BranchName) -> Option<CommitSha> {
+    let wanted = format!("refs/heads/{branch}");
+    let mut remaining = advertisement;
+    while remaining.len() >= LENGTH_PREFIX {
+        let (prefix, rest) = remaining.split_at(LENGTH_PREFIX);
+        let length = usize::from_str_radix(std::str::from_utf8(prefix).ok()?, 16).ok()?;
+        if length <= LENGTH_PREFIX {
+            remaining = rest;
+            continue;
+        }
+        let line = rest.get(..length - LENGTH_PREFIX)?;
+        remaining = rest.get(length - LENGTH_PREFIX..)?;
+        let reference = line.split(|byte| *byte == 0).next()?;
+        let Ok(reference) = std::str::from_utf8(reference) else {
+            continue;
+        };
+        if let Some((sha, name)) = reference.trim_end().split_once(' ')
+            && name == wanted
+        {
+            return CommitSha::try_from(sha.to_owned()).ok();
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_branch;
+    use deply_core::{BranchName, InvalidValue};
+
+    const SHA: &str = "a91f82d0a91f82d0a91f82d0a91f82d0a91f82d0";
+
+    fn packet(line: &str) -> String {
+        format!("{:04x}{line}", line.len() + 4)
+    }
+
+    #[test]
+    fn finds_only_the_exact_branch() -> Result<(), InvalidValue> {
+        let other = "b".repeat(40);
+        let advertisement = [
+            packet("# service=git-upload-pack\n"),
+            "0000".to_owned(),
+            packet(&format!(
+                "{other} HEAD\0multi_ack symref=HEAD:refs/heads/main\n"
+            )),
+            packet(&format!("{other} refs/heads/main-old\n")),
+            packet(&format!("{SHA} refs/heads/main\n")),
+            packet(&format!("{other} refs/tags/main\n")),
+            "0000".to_owned(),
+        ]
+        .concat();
+        let main = BranchName::try_from("main".to_owned())?;
+        let missing = BranchName::try_from("develop".to_owned())?;
+        let found = find_branch(advertisement.as_bytes(), &main);
+        assert_eq!(found.as_ref().map(|sha| sha.as_str()), Some(SHA));
+        assert_eq!(find_branch(advertisement.as_bytes(), &missing), None);
+        Ok(())
+    }
+
+    #[test]
+    fn survives_malformed_input() -> Result<(), InvalidValue> {
+        let main = BranchName::try_from("main".to_owned())?;
+        for input in ["", "zzzz", "ffff", "0004", "0001", "0005", "000\u{fc}"] {
+            assert_eq!(find_branch(input.as_bytes(), &main), None);
+        }
+        Ok(())
+    }
+}

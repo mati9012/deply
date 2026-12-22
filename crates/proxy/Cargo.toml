@@ -1,0 +1,18 @@
+[package]
+name = "deply-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+deply-core.workspace = true
+deply-runtime.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

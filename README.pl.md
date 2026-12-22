@@ -1,0 +1,52 @@
+# Deply
+
+**Wdrażaj aplikacje, nie infrastrukturę.**
+
+[English version](README.md)
+
+Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz repozytorium Git z Dockerfile, a Deply buduje obraz w izolacji, uruchamia kontener, czeka na health check i dopiero wtedy kieruje do niego ruch.
+
+> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e, ale nie ma jeszcze installera, panelu ani HTTPS. Nie używaj go na produkcji.
+
+## Co już działa
+
+- Konto właściciela zakładane jednorazowym kodem, sesje i audit log
+- Projekty i aplikacje
+- Wdrożenia z publicznych repozytoriów GitHub z Dockerfile
+- Buildy w jednorazowym kontenerze BuildKit bez uprawnień, z limitem CPU, pamięci i czasu
+- Przełączanie bez przerwy: wersja, która nie przejdzie health checku, nigdy nie dostaje ruchu
+- Historia wdrożeń i logi builda
+- Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie
+
+## Czego jeszcze nie ma
+
+Panel, logi na żywo, zmienne środowiskowe i sekrety, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, rollback, metryki, zatrzymywanie i usuwanie aplikacji oraz installer.
+
+## Uruchomienie lokalne
+
+Potrzebujesz Rusta, Dockera i `openssl`. Na Ubuntu `scripts/setup-rootless-docker.sh` zastępuje systemową usługę Dockera wersją rootless, więc nie uruchamiaj go na maszynie, na której działają już kontenery.
+
+1. Skopiuj `.env.example` do `.env`. Wpisz to samo hasło w `DEPLY_POSTGRES_PASSWORD` i `DATABASE_URL`. Dobre hasło wygeneruje `openssl rand -hex 24`.
+2. Ustaw `DEPLY_DOCKER_SOCKET`, na przykład na `/run/user/1000/docker.sock`. Docker Desktop nie jest rootless, więc na komputerze deweloperskim ustaw też `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
+3. Uruchom PostgreSQL i serwer:
+
+```bash
+docker compose up --detach --wait
+set -a && source .env && set +a && cargo run -- server
+```
+
+4. W drugim terminalu wygeneruj kod:
+
+```bash
+set -a && source .env && set +a && cargo run -- setup
+```
+
+5. Załóż konto i wdróż aplikację poleceniami `curl` z [angielskiego README](README.md#run-it-locally). Tam jest też lista tras API.
+
+## Więcej
+
+- [Architektura i decyzje](docs/architecture.pl.md)
+- [Bezpieczeństwo](SECURITY.pl.md)
+- [Zasady projektu](CLAUDE.md)
+
+Licencja: [AGPL-3.0-only](LICENSE).

@@ -1,0 +1,446 @@
+mod build;
+
+use std::collections::HashMap;
+
+use async_trait::async_trait;
+use bollard::{
+    API_DEFAULT_VERSION, Docker,
+    container::LogOutput,
+    errors::Error as DockerError,
+    exec::{CreateExecOptions, StartExecResults},
+    models::{
+        ContainerCreateBody, ContainerUpdateBody, HostConfig, HostConfigLogConfig,
+        NetworkConnectRequest, NetworkCreateRequest, PortBinding, RestartPolicy,
+        RestartPolicyNameEnum,
+    },
+    query_parameters::{
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
+        ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        StopContainerOptionsBuilder,
+    },
+};
+use deply_core::{ApplicationId, DeploymentId, Failure};
+use futures_util::{StreamExt, TryStreamExt};
+use tokio::io::AsyncWriteExt;
+
+use crate::{
+    ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState, RuntimeConfig,
+    RuntimeError, ServiceContainer, lines::LineBuffer,
+};
+
+const REQUEST_TIMEOUT_SECONDS: u64 = 300;
+const STOP_TIMEOUT_SECONDS: i32 = 10;
+const APPLICATION_PIDS_LIMIT: i64 = 512;
+const APPLICATION_LOG_TAIL: &str = "100";
+const BYTES_PER_MEGABYTE: i64 = 1024 * 1024;
+const NANO_CPUS_PER_MILLI: i64 = 1_000_000;
+const NOT_FOUND: u16 = 404;
+const FORBIDDEN: u16 = 403;
+const CONFLICT: u16 = 409;
+const INSTANCE_LABEL: &str = "deply.instance";
+const ROLE_LABEL: &str = "deply.role";
+const DEPLOYMENT_LABEL: &str = "deply.deployment";
+const REVISION_LABEL: &str = "deply.revision";
+const ROOTLESS_SECURITY_OPTION: &str = "name=rootless";
+
+pub struct DockerRuntime {
+    docker: Docker,
+    instance: String,
+    allows_rootful_docker: bool,
+}
+
+impl DockerRuntime {
+    pub async fn connect(config: RuntimeConfig) -> Result<Self, RuntimeError> {
+        let docker = Docker::connect_with_unix(
+            &config.socket.to_string_lossy(),
+            REQUEST_TIMEOUT_SECONDS,
+            API_DEFAULT_VERSION,
+        )?
+        .negotiate_version()
+        .await?;
+        Ok(Self {
+            docker,
+            instance: config.instance,
+            allows_rootful_docker: config.allows_rootful_docker,
+        })
+    }
+
+    fn application_network(&self, id: ApplicationId) -> String {
+        format!("{}-app-{id}", self.instance)
+    }
+
+    fn build_network(&self) -> String {
+        format!("{}-build", self.instance)
+    }
+
+    fn resource_name(&self, name: &str) -> String {
+        format!("{}-{name}", self.instance)
+    }
+
+    fn labels(&self, role: &str) -> HashMap<String, String> {
+        HashMap::from([
+            (INSTANCE_LABEL.to_owned(), self.instance.clone()),
+            (ROLE_LABEL.to_owned(), role.to_owned()),
+        ])
+    }
+
+    fn deployment_labels(&self, role: &str, id: DeploymentId) -> HashMap<String, String> {
+        let mut labels = self.labels(role);
+        labels.insert(DEPLOYMENT_LABEL.to_owned(), id.to_string());
+        labels
+    }
+
+    async fn ensure_image(&self, image: &str) -> Result<(), RuntimeError> {
+        if optional(
+            self.docker
+                .inspect_image(image, None::<InspectImageOptions>)
+                .await,
+        )?
+        .is_some()
+        {
+            return Ok(());
+        }
+        let options = CreateImageOptionsBuilder::new().from_image(image).build();
+        self.docker
+            .create_image(Some(options), None, None)
+            .try_for_each(|_| async { Ok(()) })
+            .await?;
+        Ok(())
+    }
+
+    async fn ensure_network(&self, name: &str) -> Result<(), RuntimeError> {
+        if optional(self.docker.inspect_network(name, None).await)?.is_some() {
+            return Ok(());
+        }
+        self.docker
+            .create_network(NetworkCreateRequest {
+                name: name.to_owned(),
+                driver: Some("bridge".to_owned()),
+                labels: Some(self.labels("network")),
+                ..Default::default()
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn create_and_start(
+        &self,
+        name: &str,
+        body: ContainerCreateBody,
+    ) -> Result<(), RuntimeError> {
+        self.create(name, body).await?;
+        self.docker.start_container(name, None).await?;
+        Ok(())
+    }
+
+    async fn create(&self, name: &str, body: ContainerCreateBody) -> Result<(), RuntimeError> {
+        let options = CreateContainerOptionsBuilder::new().name(name).build();
+        self.docker.create_container(Some(options), body).await?;
+        Ok(())
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), RuntimeError> {
+        let options = RemoveContainerOptionsBuilder::new()
+            .force(true)
+            .v(true)
+            .build();
+        optional(self.docker.remove_container(name, Some(options)).await)?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl ContainerRuntime for DockerRuntime {
+    async fn prepare(&self) -> Result<(), RuntimeError> {
+        let is_rootless = self
+            .docker
+            .info()
+            .await?
+            .security_options
+            .unwrap_or_default()
+            .iter()
+            .any(|option| option == ROOTLESS_SECURITY_OPTION);
+        if !is_rootless {
+            if !self.allows_rootful_docker {
+                return Err(RuntimeError::RootfulDocker);
+            }
+            tracing::warn!("Docker runs as root; use this only for development");
+        }
+        self.ensure_network(&self.build_network()).await?;
+        self.ensure_image(build::BUILDKIT_IMAGE).await
+    }
+
+    async fn build(&self, request: BuildRequest) -> Result<String, Failure> {
+        build::run(self, request).await
+    }
+
+    async fn start_application(
+        &self,
+        container: &ApplicationContainer,
+    ) -> Result<(), RuntimeError> {
+        let network = self.application_network(container.application_id);
+        self.ensure_network(&network).await?;
+        let name = self.application_host(container.deployment_id);
+        self.remove(&name).await?;
+        let memory = i64::from(container.limits.memory_mb) * BYTES_PER_MEGABYTE;
+        let body = ContainerCreateBody {
+            image: Some(container.image_id.clone()),
+            env: Some(vec![format!("PORT={}", container.port)]),
+            labels: Some(self.deployment_labels("app", container.deployment_id)),
+            host_config: Some(HostConfig {
+                network_mode: Some(network),
+                memory: Some(memory),
+                memory_swap: Some(memory),
+                nano_cpus: Some(i64::from(container.limits.cpu_millis) * NANO_CPUS_PER_MILLI),
+                pids_limit: Some(APPLICATION_PIDS_LIMIT),
+                cap_drop: Some(vec!["ALL".to_owned()]),
+                cap_add: Some(["CHOWN", "SETGID", "SETUID"].map(str::to_owned).to_vec()),
+                security_opt: Some(vec!["no-new-privileges".to_owned()]),
+                init: Some(true),
+                log_config: Some(rotated_logs()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        self.create_and_start(&name, body).await
+    }
+
+    async fn application_state(&self, id: DeploymentId) -> Result<ContainerState, RuntimeError> {
+        let name = self.application_host(id);
+        let inspected = optional(self.docker.inspect_container(&name, None).await)?;
+        let Some(state) = inspected.and_then(|container| container.state) else {
+            return Ok(ContainerState::Missing);
+        };
+        Ok(if state.running.unwrap_or(false) {
+            ContainerState::Running
+        } else {
+            ContainerState::Exited {
+                code: state.exit_code.unwrap_or_default(),
+            }
+        })
+    }
+
+    async fn application_logs(&self, id: DeploymentId) -> Result<Vec<String>, RuntimeError> {
+        let options = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .tail(APPLICATION_LOG_TAIL)
+            .build();
+        let mut output = self.docker.logs(&self.application_host(id), Some(options));
+        let mut buffer = LineBuffer::default();
+        let mut lines = Vec::new();
+        while let Some(chunk) = output.next().await {
+            lines.extend(buffer.push(&chunk?.into_bytes()));
+        }
+        lines.extend(buffer.take());
+        Ok(lines)
+    }
+
+    async fn keep_application_running(&self, id: DeploymentId) -> Result<(), RuntimeError> {
+        self.docker
+            .update_container(
+                &self.application_host(id),
+                ContainerUpdateBody {
+                    restart_policy: Some(restart_unless_stopped()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError> {
+        let name = self.application_host(id);
+        let options = StopContainerOptionsBuilder::new()
+            .t(STOP_TIMEOUT_SECONDS)
+            .build();
+        optional(self.docker.stop_container(&name, Some(options)).await)?;
+        self.remove(&name).await
+    }
+
+    async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError> {
+        let filters = HashMap::from([(
+            "label",
+            vec![
+                format!("{INSTANCE_LABEL}={}", self.instance),
+                DEPLOYMENT_LABEL.to_owned(),
+            ],
+        )]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let live: Vec<String> = live.iter().map(|id| self.application_host(*id)).collect();
+        for container in self.docker.list_containers(Some(options)).await? {
+            let is_live = container
+                .names
+                .iter()
+                .flatten()
+                .any(|name| live.iter().any(|live| name.trim_start_matches('/') == live));
+            if let (false, Some(id)) = (is_live, container.id) {
+                self.remove(&id).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError> {
+        let name = self.resource_name(service.name);
+        let revision = format!(
+            "{}|{}|{}",
+            service.image,
+            service.command.join(" "),
+            service.local_port
+        );
+        let existing = optional(self.docker.inspect_container(&name, None).await)?;
+        if let Some(container) = existing {
+            let is_current = container
+                .config
+                .and_then(|config| config.labels)
+                .and_then(|labels| labels.get(REVISION_LABEL).cloned())
+                .is_some_and(|existing| existing == revision);
+            if is_current {
+                self.docker.start_container(&name, None).await?;
+                return Ok(());
+            }
+            self.remove(&name).await?;
+        }
+        self.ensure_image(service.image).await?;
+        self.ensure_network(&name).await?;
+        let mut labels = self.labels(service.name);
+        labels.insert(REVISION_LABEL.to_owned(), revision);
+        let port = format!("{}/tcp", service.container_port);
+        let body = ContainerCreateBody {
+            image: Some(service.image.to_owned()),
+            cmd: Some(service.command.clone()),
+            labels: Some(labels),
+            exposed_ports: Some(vec![port.clone()]),
+            host_config: Some(HostConfig {
+                network_mode: Some(name.clone()),
+                binds: Some(
+                    service
+                        .volumes
+                        .iter()
+                        .map(|(volume, path)| format!("{}:{path}", self.resource_name(volume)))
+                        .collect(),
+                ),
+                port_bindings: Some(HashMap::from([(
+                    port,
+                    Some(vec![PortBinding {
+                        host_ip: Some("127.0.0.1".to_owned()),
+                        host_port: Some(service.local_port.to_string()),
+                    }]),
+                )])),
+                cap_drop: Some(vec!["ALL".to_owned()]),
+                cap_add: Some(service.capabilities.clone()),
+                security_opt: Some(vec!["no-new-privileges".to_owned()]),
+                readonly_rootfs: Some(true),
+                restart_policy: Some(restart_unless_stopped()),
+                log_config: Some(rotated_logs()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        self.create_and_start(&name, body).await
+    }
+
+    async fn connect_service(
+        &self,
+        service: &'static str,
+        application_id: ApplicationId,
+    ) -> Result<(), RuntimeError> {
+        let network = self.application_network(application_id);
+        self.ensure_network(&network).await?;
+        let connected = self
+            .docker
+            .connect_network(
+                &network,
+                NetworkConnectRequest {
+                    container: self.resource_name(service),
+                    ..Default::default()
+                },
+            )
+            .await;
+        match connected {
+            Err(DockerError::DockerResponseServerError {
+                status_code: FORBIDDEN | CONFLICT,
+                message,
+            }) if message.contains("already exists") => Ok(()),
+            other => Ok(other?),
+        }
+    }
+
+    async fn execute(
+        &self,
+        service: &'static str,
+        command: &[&str],
+        input: &[u8],
+    ) -> Result<(), RuntimeError> {
+        let container = self.resource_name(service);
+        let exec = self
+            .docker
+            .create_exec(
+                &container,
+                CreateExecOptions {
+                    attach_stdin: Some(true),
+                    attach_stdout: Some(true),
+                    attach_stderr: Some(true),
+                    cmd: Some(command.to_vec()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let mut text = String::new();
+        if let StartExecResults::Attached {
+            mut output,
+            input: mut stdin,
+        } = self.docker.start_exec(&exec.id, None).await?
+        {
+            stdin.write_all(input).await.map_err(DockerError::from)?;
+            stdin.shutdown().await.map_err(DockerError::from)?;
+            while let Some(chunk) = output.next().await {
+                text.push_str(&chunk.as_ref().map(LogOutput::to_string).unwrap_or_default());
+            }
+        }
+        if self.docker.inspect_exec(&exec.id).await?.exit_code == Some(0) {
+            Ok(())
+        } else {
+            Err(RuntimeError::CommandFailed {
+                container,
+                output: text,
+            })
+        }
+    }
+
+    fn application_host(&self, id: DeploymentId) -> String {
+        format!("{}-app-{id}", self.instance)
+    }
+}
+
+fn restart_unless_stopped() -> RestartPolicy {
+    RestartPolicy {
+        name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
+        maximum_retry_count: None,
+    }
+}
+
+fn rotated_logs() -> HostConfigLogConfig {
+    HostConfigLogConfig {
+        typ: Some("json-file".to_owned()),
+        config: Some(HashMap::from([
+            ("max-size".to_owned(), "10m".to_owned()),
+            ("max-file".to_owned(), "3".to_owned()),
+        ])),
+    }
+}
+
+fn optional<T>(result: Result<T, DockerError>) -> Result<Option<T>, DockerError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(DockerError::DockerResponseServerError {
+            status_code: NOT_FOUND,
+            ..
+        }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}

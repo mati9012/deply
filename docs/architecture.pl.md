@@ -1,0 +1,60 @@
+# Architektura
+
+[English version](architecture.md)
+
+Deply to modularny monolit: jeden plik wykonywalny z API HTTP i workerem wdrożeń, PostgreSQL na stan i Docker na wszystko, co działa.
+
+```text
+klient ──> API Deply ──> PostgreSQL (stan, kolejka zadań, audit log)
+                              │
+                       worker wdrożeń ──> izolowany BuildKit ──> obraz
+                              │
+gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
+```
+
+## Moduły
+
+| Moduł | Odpowiedzialność |
+| --- | --- |
+| `core` | Identyfikatory, sprawdzone wartości, maszyna stanów wdrożenia |
+| `auth` | Hasła, tokeny, kody, limity prób |
+| `database` | Migracje i wszystkie zapytania SQL |
+| `git` | Zamiana gałęzi GitHub na commit |
+| `runtime` | Trait `ContainerRuntime` i jego implementacja dla Dockera |
+| `proxy` | Konfiguracja Caddy i health checki |
+| `deployment` | Przebieg wdrożenia, ponowienia, odtwarzanie |
+| `api` | Trasy HTTP i ochrona żądań |
+| `apps/server` | Konfiguracja, polecenia `server` i `setup`, testy e2e |
+
+## Wdrożenie
+
+```text
+queued → preparing → building → built → starting → health_checking → switching_traffic → live
+```
+
+1. API zapisuje wdrożenie i zadanie w jednej transakcji. Unikalny indeks pozwala na jedno aktywne wdrożenie aplikacji.
+2. Worker zamienia gałąź na commit przez GitHub.
+3. BuildKit klonuje ten commit i buduje go w jednorazowym kontenerze. Repozytorium nie trafia na dysk serwera poza izolacją.
+4. Obraz jest przesyłany strumieniem do Dockera i od tej pory wskazywany po identyfikatorze treści.
+5. Kontener startuje w prywatnej sieci aplikacji. Caddy dostaje tymczasową trasę o niezgadywalnej nazwie, używaną tylko do health checku.
+6. Po poprawnej odpowiedzi w ciągu 60 sekund Caddy przenosi publiczną trasę na nowy kontener. Stary działa jeszcze 5 sekund i się zatrzymuje.
+7. Każdy błąd usuwa nowy kontener i zostawia stary. Błędy infrastruktury są ponawiane do 3 razy, a błędy builda i health checku nie.
+
+Zastąpiona wersja ma status `successful`.
+
+Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone kontenery, uruchamia brakujące aplikacje i ładuje trasy Caddy. Blokada w PostgreSQL pozwala na jeden serwer na bazę.
+
+## Decyzje
+
+| Decyzja | Wybór | Powód |
+| --- | --- | --- |
+| Dostęp do Dockera | Rootless Docker | Grupa `docker` jest równoważna rootowi |
+| Buildy | Jednorazowy kontener BuildKit na build | Izolacja jest ważniejsza niż cache |
+| Sieć builda | Internet w osobnej sieci | Build musi pobrać zależności |
+| Reverse proxy | Caddy | Później automatyczne HTTPS, bez socketu Dockera |
+| Pierwszy start | Jednorazowy kod, tylko loopback | Nikt inny nie przejmie serwera pierwszy |
+| Źródła Git | Publiczne repozytoria na github.com | Brak SSRF. Prywatne dojdą z GitHub App |
+| Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |
+| Zmiany | Pull requesty do chronionego `main` | Nic nie wchodzi bez zielonego CI |
+
+Rootless BuildKit w rootless Dockerze wymaga co najmniej 165536 podrzędnych identyfikatorów użytkownika. Dodaje je `scripts/setup-rootless-docker.sh`.

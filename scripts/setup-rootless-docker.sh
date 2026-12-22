@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly SUBORDINATE_IDS="300000-562143"
+readonly DOCKER_KEYRING="/etc/apt/keyrings/docker.asc"
+readonly DELEGATION_DIRECTORY="/etc/systemd/system/user@.service.d"
+
+if [[ $EUID -eq 0 ]]; then
+    echo "Run this script as the user that will run Deply, not as root." >&2
+    exit 1
+fi
+
+source /etc/os-release
+if [[ $ID != ubuntu ]]; then
+    echo "Only Ubuntu is supported." >&2
+    exit 1
+fi
+
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$DOCKER_KEYRING"
+echo "deb [arch=$(dpkg --print-architecture) signed-by=$DOCKER_KEYRING] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+    | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update --quiet
+sudo apt-get install --yes --quiet \
+    containerd.io dbus-user-session docker-ce docker-ce-cli docker-ce-rootless-extras \
+    slirp4netns uidmap
+
+sudo systemctl disable --now docker.service docker.socket
+sudo rm -f /var/run/docker.sock
+
+sudo usermod --add-subuids "$SUBORDINATE_IDS" --add-subgids "$SUBORDINATE_IDS" "$USER"
+
+sudo mkdir -p "$DELEGATION_DIRECTORY"
+printf '[Service]\nDelegate=cpu cpuset io memory pids\n' \
+    | sudo tee "$DELEGATION_DIRECTORY/delegate.conf" > /dev/null
+sudo systemctl daemon-reload
+sudo loginctl enable-linger "$USER"
+sudo systemctl restart "user@$(id -u).service"
+
+XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export XDG_RUNTIME_DIR
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+dockerd-rootless-setuptool.sh install
+systemctl --user enable --now docker.service
