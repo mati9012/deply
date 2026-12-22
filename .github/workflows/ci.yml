@@ -49,6 +49,7 @@ jobs:
       - run: npm ci --ignore-scripts && npm run build
         working-directory: apps/web
       - run: cargo test --package deply --test e2e --locked -- --test-threads=4
+      - run: scripts/check-compose.sh
 
   dependencies:
     name: Dependencies

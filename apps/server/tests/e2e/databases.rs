@@ -7,7 +7,7 @@ use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use crate::{
-    harness::{Owner, POSTGRES_IMAGE, Stack, docker, text},
+    harness::{Owner, Stack, docker, text},
     panel::run_browser_test,
 };
 
@@ -37,7 +37,7 @@ impl Client<'_> {
             &format!("{}-app-{}", self.stack.instance, self.application_id),
             "--env",
             "PGCONNECT_TIMEOUT=3",
-            POSTGRES_IMAGE,
+            Stack::postgres_image()?,
             "psql",
             "--quiet",
             "--tuples-only",
