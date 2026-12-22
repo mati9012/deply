@@ -13,7 +13,8 @@ use crate::{
 
 const TASK_DEADLINE: Duration = Duration::from_secs(90);
 const MARKER: &str = "row-that-must-stay-private";
-const APPLICATION: &str = "FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+const APPLICATION: &str = "FROM scratch
+ADD base.tar /
 RUN mkdir /www && echo ok > /www/health
 CMD echo \"$DATABASE_URL\" > /www/url; exec httpd -f -p 3000 -h /www
 ";

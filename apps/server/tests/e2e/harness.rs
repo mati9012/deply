@@ -24,6 +24,7 @@ const FIRST_EPHEMERAL_PORT: u16 = 32768;
 static NEXT_PORT: AtomicU16 = AtomicU16::new(20000);
 const READY_DEADLINE: Duration = Duration::from_secs(60);
 const DEPLOYMENT_DEADLINE: Duration = Duration::from_secs(180);
+pub const BASE: &str = "FROM scratch\nADD base.tar /";
 pub const OWNER_EMAIL: &str = "owner@example.test";
 pub const OWNER_PASSWORD: &str = "correct horse battery staple";
 
@@ -329,6 +330,16 @@ impl Stack {
         self.containers("app")
     }
 
+    pub fn proxy_reloads(&self) -> Result<usize> {
+        let logs = Command::new("docker")
+            .args(["logs", &format!("{}-proxy", self.instance)])
+            .output()?;
+        ensure!(logs.status.success(), "the proxy has no logs");
+        Ok(String::from_utf8_lossy(&logs.stderr)
+            .matches("servers shutting down")
+            .count())
+    }
+
     pub fn containers(&self, role: &str) -> Result<Vec<String>> {
         let names = docker(&[
             "ps",
@@ -531,7 +542,7 @@ pub fn session_cookie(response: &Response) -> Result<String> {
 
 pub fn website(version: &str) -> String {
     format!(
-        "FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        "{BASE}
 RUN mkdir /www && echo ok > /www/health && echo {version} > /www/index.html
 CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]
 "

@@ -53,6 +53,7 @@ async fn new_versions_replace_old_ones_without_downtime() -> Result<()> {
             responses
         }
     });
+    let reloads = stack.proxy_reloads()?;
     let second = owner.deploy_live(&application_id).await?;
     sleep(Duration::from_secs(7)).await;
     is_finished.store(true, Ordering::Relaxed);
@@ -64,6 +65,12 @@ async fn new_versions_replace_old_ones_without_downtime() -> Result<()> {
     }
     versions.dedup();
     assert_eq!(versions, ["v1", "v2"]);
+    assert!(reloads > 0);
+    assert_eq!(
+        stack.proxy_reloads()?,
+        reloads,
+        "a reload drops connections"
+    );
 
     let history = owner
         .get(&format!("/api/v1/apps/{application_id}/deployments"))

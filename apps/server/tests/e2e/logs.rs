@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use crate::{
     events::{Socket, next_event, open},
-    harness::{Stack, text},
+    harness::{BASE, Stack, text},
 };
 
 const LINE_DEADLINE: Duration = Duration::from_secs(60);
@@ -15,7 +15,7 @@ const SECRET: &str = "s3cret-value-for-tests";
 
 fn talking_website(version: &str) -> String {
     format!(
-        "FROM public.ecr.aws/docker/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+        "{BASE}
 RUN mkdir /www && echo ok > /www/health
 CMD echo started {version}; echo token $TOKEN >&2; \
   (while sleep 1; do echo tick {version}; done) & exec httpd -f -p 3000 -h /www

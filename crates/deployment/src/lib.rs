@@ -13,7 +13,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use deply_core::{ApplicationId, DeploymentId, DeploymentStatus, Failure};
 use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError, LiveApplication};
 use deply_git::GitHub;
-use deply_proxy::{Proxy, candidate_hostname};
+use deply_proxy::Proxy;
 use deply_runtime::{ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState};
 use deply_secrets::SecretKey;
 use routing::Candidate;
@@ -329,7 +329,6 @@ impl DeploymentEngine {
         id: DeploymentId,
         log: &DeploymentLog,
     ) -> Result<(), Failure> {
-        let hostname = candidate_hostname(id);
         self.route_candidate(application, id, false)
             .await
             .map_err(routing_failure)?;
@@ -346,7 +345,7 @@ impl DeploymentEngine {
             }
             if self
                 .proxy
-                .is_healthy(&hostname, &application.health_path)
+                .is_candidate_healthy(&application.health_path)
                 .await
             {
                 return Ok(());

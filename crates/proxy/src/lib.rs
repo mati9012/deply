@@ -20,9 +20,19 @@ const SERVICE_NAME: &str = "proxy";
 const IMAGE: &str =
     "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0";
 const LOCAL_PORT: u16 = 80;
+const UNAVAILABLE_ADDRESS: &str = "127.0.0.1:8503";
 const PUBLIC_HTTP_PORT: u16 = 8080;
 const PUBLIC_HTTPS_PORT: u16 = 443;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+const UPSTREAM_DIRECTORY: &str = "/config/upstreams";
+const SAVE_UPSTREAMS: &str = r#"
+set -e
+mkdir -p "$1"
+while read -r hostname upstream; do
+  printf %s "$upstream" > "$1/.next"
+  mv "$1/.next" "$1/$hostname"
+done
+"#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
@@ -42,6 +52,7 @@ pub struct Proxy {
     client: Client,
     local_port: u16,
     public: Option<PublicAccess>,
+    candidate_hostname: String,
 }
 
 impl Proxy {
@@ -60,6 +71,7 @@ impl Proxy {
             client,
             local_port,
             public,
+            candidate_hostname: format!("{}.candidate.deply.internal", DeploymentId::generate()),
         })
     }
 
@@ -104,8 +116,26 @@ impl Proxy {
             .await
     }
 
-    pub async fn apply(&self, routes: &[Route]) -> Result<(), RuntimeError> {
-        let config = render(routes, self.public.as_ref()).to_string();
+    pub async fn apply(
+        &self,
+        mut routes: Vec<Route>,
+        candidate: Option<String>,
+    ) -> Result<(), RuntimeError> {
+        routes.push(Route {
+            hostname: self.candidate_hostname.clone(),
+            upstream: candidate,
+            visibility: Visibility::Local,
+        });
+        routes.sort_by(|first, second| first.hostname.cmp(&second.hostname));
+        self.runtime
+            .execute(
+                SERVICE_NAME,
+                &["sh", "-c", SAVE_UPSTREAMS, "sh", UPSTREAM_DIRECTORY],
+                &mut render_upstreams(&routes).as_bytes(),
+                &mut sink(),
+            )
+            .await?;
+        let config = render(&routes, self.public.as_ref()).to_string();
         self.runtime
             .execute(
                 SERVICE_NAME,
@@ -125,19 +155,24 @@ impl Proxy {
         self.public.as_ref()?.certificate_expiry(hostname).await
     }
 
-    pub async fn is_healthy(&self, hostname: &str, path: &HealthPath) -> bool {
+    pub async fn is_candidate_healthy(&self, path: &HealthPath) -> bool {
         self.client
             .get(format!("http://127.0.0.1:{}{path}", self.local_port))
-            .header(HOST, hostname)
+            .header(HOST, &self.candidate_hostname)
             .send()
             .await
             .is_ok_and(|response| response.status().is_success())
     }
 }
 
-#[must_use]
-pub fn candidate_hostname(id: DeploymentId) -> String {
-    format!("{id}.candidate.deply.internal")
+fn render_upstreams(routes: &[Route]) -> String {
+    routes
+        .iter()
+        .map(|route| {
+            let upstream = route.upstream.as_deref().unwrap_or(UNAVAILABLE_ADDRESS);
+            format!("{} {upstream}\n", route.hostname)
+        })
+        .collect()
 }
 
 fn render(routes: &[Route], public: Option<&PublicAccess>) -> Value {
@@ -147,6 +182,10 @@ fn render(routes: &[Route], public: Option<&PublicAccess>) -> Value {
             "listen": [format!(":{LOCAL_PORT}")],
             "automatic_https": { "disable": true },
             "routes": render_routes(routes, Visibility::Local)
+        }, "unavailable": {
+            "listen": [UNAVAILABLE_ADDRESS],
+            "automatic_https": { "disable": true },
+            "routes": [{ "handle": [{ "handler": "static_response", "status_code": 503 }] }]
         } } } }
     });
     let has_public_routes = routes
@@ -177,16 +216,13 @@ fn render_routes(routes: &[Route], visibility: Visibility) -> Vec<Value> {
         .iter()
         .filter(|route| route.visibility == visibility)
         .map(|route| {
-            let handler = match &route.upstream {
-                Some(upstream) => json!({
-                    "handler": "reverse_proxy",
-                    "upstreams": [{ "dial": upstream }]
-                }),
-                None => json!({ "handler": "static_response", "status_code": 503 }),
-            };
+            let upstream = format!("{{file.{UPSTREAM_DIRECTORY}/{}}}", route.hostname);
             json!({
                 "match": [{ "host": [route.hostname] }],
-                "handle": [handler],
+                "handle": [{
+                    "handler": "reverse_proxy",
+                    "upstreams": [{ "dial": upstream }]
+                }],
                 "terminal": true
             })
         })
@@ -200,7 +236,7 @@ fn render_routes(routes: &[Route], visibility: Visibility) -> Vec<Value> {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use super::{PublicAccess, Route, Visibility, render};
+    use super::{PublicAccess, Route, Visibility, render, render_upstreams};
 
     #[test]
     fn local_and_public_routes_stay_apart() {
@@ -223,14 +259,22 @@ mod tests {
         assert_eq!(local[0]["match"][0]["host"][0], "web.shop.localhost");
         assert_eq!(
             local[0]["handle"][0]["upstreams"][0]["dial"],
-            "deply-app-1:3000"
+            "{file./config/upstreams/web.shop.localhost}"
         );
         assert_eq!(local[1]["handle"][0]["status_code"], 404);
         let public = &servers["public"]["routes"];
         assert_eq!(public[0]["match"][0]["host"][0], "shop.example.com");
-        assert_eq!(public[0]["handle"][0]["status_code"], 503);
+        assert_eq!(
+            public[0]["handle"][0]["upstreams"][0]["dial"],
+            "{file./config/upstreams/shop.example.com}"
+        );
         assert_eq!(public[1]["handle"][0]["status_code"], 404);
         assert_eq!(config["admin"]["listen"], "localhost:2019");
+
+        assert_eq!(
+            render_upstreams(&routes),
+            "web.shop.localhost deply-app-1:3000\nshop.example.com 127.0.0.1:8503\n"
+        );
 
         let private = render(&routes, None);
         assert!(private["apps"]["http"]["servers"]["public"].is_null());
