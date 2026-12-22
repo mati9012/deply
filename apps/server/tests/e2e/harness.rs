@@ -1,5 +1,5 @@
 use std::{
-    io::Write,
+    io::{ErrorKind, Write},
     net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     process::{Command, Stdio},
@@ -144,7 +144,7 @@ impl Stack {
     }
 
     pub async fn start_server(&mut self) -> Result<()> {
-        let listener = TcpListener::bind(self.address).await?;
+        let listener = self.listen().await?;
         let server = tokio::spawn(serve(self.config()?, listener, std::future::pending()));
         let deadline = Instant::now() + READY_DEADLINE;
         loop {
@@ -166,6 +166,18 @@ impl Stack {
         }
         self.server = Some(server);
         Ok(())
+    }
+
+    async fn listen(&self) -> Result<TcpListener> {
+        let deadline = Instant::now() + READY_DEADLINE;
+        loop {
+            match TcpListener::bind(self.address).await {
+                Err(error) if error.kind() == ErrorKind::AddrInUse && Instant::now() < deadline => {
+                    sleep(Duration::from_millis(100)).await;
+                }
+                result => return Ok(result?),
+            }
+        }
     }
 
     pub async fn crash_server(&mut self) -> Result<()> {
