@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use deply_core::{
-    ApplicationId, CommitSha, DeploymentId, DeploymentStatus, Failure, JobId, UserId,
+    ApplicationId, CommitSha, DeploymentId, DeploymentStatus, Failure, JobId, UserId, Version,
 };
 
 use sqlx::PgConnection;
@@ -363,6 +363,15 @@ impl Database {
              JOIN applications ON applications.id = deployments.application_id
              JOIN projects ON projects.id = applications.project_id
              ORDER BY deployments.created_at DESC LIMIT 100",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn list_live_versions(&self) -> Result<Vec<(ApplicationId, Version)>, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT applications.id, deployments.version FROM applications
+             JOIN deployments ON deployments.id = applications.live_deployment_id",
         )
         .fetch_all(&self.pool)
         .await?)

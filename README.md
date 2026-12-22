@@ -6,10 +6,11 @@
 
 Deply is a self-hosted deployment platform for your own VPS. Point it at a Git repository with a Dockerfile and it builds the image in a sandbox, starts the container, waits for its health check and only then sends it traffic.
 
-> Deply is in early development. The core works and is tested end to end, but there is no installer, web panel or HTTPS yet. Do not run it in production.
+> Deply is in early development. The core works and is tested end to end, but there is no installer or HTTPS yet. Do not run it in production.
 
 ## What works today
 
+- Web panel in English and Polish, for desktop and phone, embedded in the server binary
 - Owner account created with a one-time code, sessions and an audit log
 - Projects and applications
 - Deployments from public GitHub repositories with a Dockerfile
@@ -23,28 +24,32 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 
 ## Not built yet
 
-Web panel, live application logs, environment variables and secrets, private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
+Live application logs, environment variables and secrets, private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
 
 ## Run it locally
 
-You need Rust, Docker and `openssl`. On Ubuntu, `scripts/setup-rootless-docker.sh` replaces the system Docker service with rootless Docker, so do not run it on a machine that already hosts containers.
+You need Rust, Node.js 22 or newer, Docker and `openssl`. On Ubuntu, `scripts/setup-rootless-docker.sh` replaces the system Docker service with rootless Docker, so do not run it on a machine that already hosts containers.
 
 1. Copy `.env.example` to `.env`. Put the same password in `DEPLY_POSTGRES_PASSWORD` and `DATABASE_URL`. `openssl rand -hex 24` makes a good one.
 2. Set `DEPLY_DOCKER_SOCKET`, for example to `/run/user/1000/docker.sock`. Docker Desktop is not rootless, so on a development machine also set `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
-3. Start PostgreSQL and the server:
+3. Build the panel, then start PostgreSQL and the server:
 
 ```bash
+npm --prefix apps/web ci --ignore-scripts
+npm --prefix apps/web run build
 docker compose up --detach --wait
 set -a && source .env && set +a && cargo run -- server
 ```
 
-4. In another terminal, create a setup code:
+4. In another terminal, create a setup code and open the printed address in Chrome or Firefox. Safari may reject the secure session cookie on plain `http://localhost`:
 
 ```bash
 set -a && source .env && set +a && cargo run -- setup
 ```
 
-5. Create the owner account and deploy something:
+5. Create the owner account and deploy your first application, for example `traefik/whoami` from branch `master` on port `80`.
+
+The same works without the panel:
 
 ```bash
 API=http://localhost:8080/api/v1

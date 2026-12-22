@@ -2,7 +2,7 @@
 
 [English version](architecture.md)
 
-Deply to modularny monolit: jeden plik wykonywalny z API HTTP i workerem wdrożeń, PostgreSQL na stan i Docker na wszystko, co działa.
+Deply to modularny monolit: jeden plik wykonywalny z panelem, API HTTP i workerem wdrożeń, PostgreSQL na stan i Docker na wszystko, co działa.
 
 ```text
 klient ──> API Deply ──> PostgreSQL (stan, kolejka zadań, audit log)
@@ -25,6 +25,7 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | `deployment` | Przebieg wdrożenia, ponowienia, anulowanie, odtwarzanie, sterowanie aplikacją, zdarzenia na żywo |
 | `monitoring` | Stan aplikacji, historia CPU i pamięci, zużycie serwera |
 | `api` | Trasy HTTP i ochrona żądań |
+| `apps/web` | Panel w React, kompilowany do statycznych plików i wbudowany w plik wykonywalny |
 | `apps/server` | Konfiguracja, polecenia `server` i `setup`, testy e2e |
 
 ## Wdrożenie
@@ -47,6 +48,10 @@ Deply sam numeruje wersje: `v0.1.0`, `v0.1.1` i tak dalej. Przywrócenie wersji 
 
 Wdrożenie można anulować do etapu `switching_traffic`. Worker zatrzymuje build albo nowy kontener, a stara wersja działa dalej.
 
+## Panel
+
+Panel działa pod tym samym adresem co API, z polityką dopuszczającą tylko własne skrypty, style i czcionki. Niczego nie wczytuje z innych serwerów. Ekran zakładania konta to osobny adres wypisywany przez `deply setup`, więc żadna publiczna trasa nie zdradza, czy serwer ma już właściciela.
+
 ## Zdarzenia na żywo
 
 `/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
@@ -67,6 +72,9 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Reverse proxy | Caddy | Później automatyczne HTTPS, bez socketu Dockera |
 | Pierwszy start | Jednorazowy kod, tylko loopback | Nikt inny nie przejmie serwera pierwszy |
 | Źródła Git | Publiczne repozytoria na github.com | Brak SSRF. Prywatne dojdą z GitHub App |
+| Panel | React i Vite wbudowane w plik wykonywalny | Jeden adres, bez CORS, bez Node.js na serwerze |
+| Języki panelu | Angielski i polski | Wybór według przeglądarki, pamiętany na urządzeniu |
+| Nieukończone sekcje | Ukryte | Żadnych martwych linków |
 | Wersje | Deply numeruje je sam | Działa bez tagów Git i nic nie zapisuje na GitHubie |
 | Dane na żywo | WebSocket | Jeden kanał na statusy i logi |
 | Metryki | Ostatnia godzina w pamięci | Bez ciągłych zapisów do bazy |

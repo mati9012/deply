@@ -7,7 +7,7 @@ use axum::{
 };
 use deply_core::{
     ApplicationId, BranchName, HealthPath, InvalidValue, ProjectId, RepositoryName, ResourceLimits,
-    Slug,
+    Slug, Version,
 };
 use deply_database::{
     ApplicationRecord, ApplicationSettings, DeploymentRecord, NewApplication, SessionRecord,
@@ -66,14 +66,17 @@ impl TryFrom<SettingsRequest> for ApplicationSettings {
 #[derive(Serialize)]
 pub struct ApplicationResponse {
     hostname: String,
+    url: String,
     #[serde(flatten)]
     application: ApplicationRecord,
 }
 
-impl From<ApplicationRecord> for ApplicationResponse {
-    fn from(application: ApplicationRecord) -> Self {
+impl ApplicationResponse {
+    fn new(application: ApplicationRecord, state: &ApiState) -> Self {
+        let hostname = application.hostname();
         Self {
-            hostname: application.hostname(),
+            url: format!("http://{hostname}:{}", state.proxy_port),
+            hostname,
             application,
         }
     }
@@ -85,6 +88,7 @@ pub struct ApplicationSummary {
     application: ApplicationResponse,
     status: ApplicationStatus,
     usage: Option<Sample>,
+    live_version: Option<Version>,
     latest_deployment: Option<DeploymentRecord>,
 }
 
@@ -93,7 +97,12 @@ pub async fn list(
     PathId(project_id): PathId<ProjectId>,
 ) -> Result<Json<Vec<ApplicationResponse>>, ApiError> {
     let applications = state.database.list_applications(project_id).await?;
-    Ok(Json(applications.into_iter().map(Into::into).collect()))
+    Ok(Json(
+        applications
+            .into_iter()
+            .map(|application| ApplicationResponse::new(application, &state))
+            .collect(),
+    ))
 }
 
 pub async fn summarize(
@@ -105,6 +114,12 @@ pub async fn summarize(
         .await?
         .into_iter()
         .map(|deployment| (deployment.application_id, deployment))
+        .collect();
+    let mut live_versions: HashMap<ApplicationId, Version> = state
+        .database
+        .list_live_versions()
+        .await?
+        .into_iter()
         .collect();
     let applications = state.database.list_all_applications().await?;
     let statuses = try_join_all(
@@ -121,7 +136,8 @@ pub async fn summarize(
                 status,
                 usage: state.monitor.samples(application.id).pop(),
                 latest_deployment: latest.remove(&application.id),
-                application: application.into(),
+                live_version: live_versions.remove(&application.id),
+                application: ApplicationResponse::new(application, &state),
             })
             .collect(),
     ))
@@ -151,14 +167,18 @@ pub async fn create(
         .database
         .create_application(&application, session.user_id, address.ip())
         .await?;
-    Ok((StatusCode::CREATED, Json(created.into())))
+    Ok((
+        StatusCode::CREATED,
+        Json(ApplicationResponse::new(created, &state)),
+    ))
 }
 
 pub async fn find(
     State(state): State<ApiState>,
     PathId(id): PathId<ApplicationId>,
 ) -> Result<Json<ApplicationResponse>, ApiError> {
-    Ok(Json(state.database.find_application(id).await?.into()))
+    let application = state.database.find_application(id).await?;
+    Ok(Json(ApplicationResponse::new(application, &state)))
 }
 
 pub async fn update(
@@ -172,7 +192,7 @@ pub async fn update(
         .database
         .update_application(id, &request.try_into()?, session.user_id, address.ip())
         .await?;
-    Ok(Json(updated.into()))
+    Ok(Json(ApplicationResponse::new(updated, &state)))
 }
 
 pub async fn status(

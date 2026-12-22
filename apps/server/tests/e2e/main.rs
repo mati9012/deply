@@ -4,4 +4,5 @@ mod deployments;
 mod events;
 mod failures;
 mod harness;
+mod panel;
 mod recovery;

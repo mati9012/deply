@@ -6,10 +6,11 @@
 
 Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz repozytorium Git z Dockerfile, a Deply buduje obraz w izolacji, uruchamia kontener, czeka na health check i dopiero wtedy kieruje do niego ruch.
 
-> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e, ale nie ma jeszcze installera, panelu ani HTTPS. Nie używaj go na produkcji.
+> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e, ale nie ma jeszcze installera ani HTTPS. Nie używaj go na produkcji.
 
 ## Co już działa
 
+- Panel po polsku i angielsku, na komputer i telefon, wbudowany w plik serwera
 - Konto właściciela zakładane jednorazowym kodem, sesje i audit log
 - Projekty i aplikacje
 - Wdrożenia z publicznych repozytoriów GitHub z Dockerfile
@@ -23,28 +24,30 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 
 ## Czego jeszcze nie ma
 
-Panel, logi aplikacji na żywo, zmienne środowiskowe i sekrety, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
+Logi aplikacji na żywo, zmienne środowiskowe i sekrety, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
 
 ## Uruchomienie lokalne
 
-Potrzebujesz Rusta, Dockera i `openssl`. Na Ubuntu `scripts/setup-rootless-docker.sh` zastępuje systemową usługę Dockera wersją rootless, więc nie uruchamiaj go na maszynie, na której działają już kontenery.
+Potrzebujesz Rusta, Node.js 22 lub nowszego, Dockera i `openssl`. Na Ubuntu `scripts/setup-rootless-docker.sh` zastępuje systemową usługę Dockera wersją rootless, więc nie uruchamiaj go na maszynie, na której działają już kontenery.
 
 1. Skopiuj `.env.example` do `.env`. Wpisz to samo hasło w `DEPLY_POSTGRES_PASSWORD` i `DATABASE_URL`. Dobre hasło wygeneruje `openssl rand -hex 24`.
 2. Ustaw `DEPLY_DOCKER_SOCKET`, na przykład na `/run/user/1000/docker.sock`. Docker Desktop nie jest rootless, więc na komputerze deweloperskim ustaw też `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.
-3. Uruchom PostgreSQL i serwer:
+3. Zbuduj panel, a potem uruchom PostgreSQL i serwer:
 
 ```bash
+npm --prefix apps/web ci --ignore-scripts
+npm --prefix apps/web run build
 docker compose up --detach --wait
 set -a && source .env && set +a && cargo run -- server
 ```
 
-4. W drugim terminalu wygeneruj kod:
+4. W drugim terminalu wygeneruj kod i otwórz wypisany adres w Chrome lub Firefoksie. Safari może odrzucić bezpieczne ciasteczko sesji na zwykłym `http://localhost`:
 
 ```bash
 set -a && source .env && set +a && cargo run -- setup
 ```
 
-5. Załóż konto i wdróż aplikację poleceniami `curl` z [angielskiego README](README.md#run-it-locally). Tam jest też lista tras API.
+5. Załóż konto i wdróż pierwszą aplikację, na przykład `traefik/whoami` z gałęzi `master` na porcie `80`. To samo zrobisz bez panelu poleceniami `curl` z [angielskiego README](README.md#run-it-locally). Tam jest też lista tras API.
 
 ## Więcej
 

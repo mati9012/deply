@@ -45,6 +45,7 @@ pub async fn serve(
         events,
         Arc::clone(&monitor),
         &config.public_url,
+        config.proxy_port,
     )?);
     tracing::info!(address = %listener.local_addr()?, "Deply is ready");
     let server = axum::serve(
@@ -70,7 +71,7 @@ pub async fn issue_setup_code(config: Config, output: &mut impl Write) -> Result
             output,
             "Setup code: {}\nIt works once and expires in 10 minutes.\nOpen: {}",
             code.expose(),
-            config.public_url
+            config.public_url.join("setup")?
         )?;
     } else {
         writeln!(output, "This server already has an owner account.")?;

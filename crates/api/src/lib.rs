@@ -6,6 +6,7 @@ mod error;
 mod events;
 mod extract;
 mod guard;
+mod panel;
 mod projects;
 
 use std::{sync::Arc, time::Duration};
@@ -62,6 +63,7 @@ pub struct ApiState {
     auth_limiter: Arc<RateLimiter>,
     origin: Arc<str>,
     host: Arc<str>,
+    proxy_port: u16,
 }
 
 impl ApiState {
@@ -71,6 +73,7 @@ impl ApiState {
         events: Events,
         monitor: Arc<Monitor>,
         public_url: &Url,
+        proxy_port: u16,
     ) -> Result<Self, PasswordHashingFailed> {
         Ok(Self {
             database,
@@ -81,6 +84,7 @@ impl ApiState {
             auth_limiter: Arc::new(RateLimiter::new(MAX_AUTH_ATTEMPTS, AUTH_WINDOW)),
             origin: public_url.origin().ascii_serialization().into(),
             host: public_url.authority().into(),
+            proxy_port,
         })
     }
 }
@@ -122,7 +126,7 @@ pub fn router(state: ApiState) -> Router {
     let router = Router::new()
         .route("/health", get(health))
         .nest("/api/v1", credentials.merge(protected))
-        .fallback(|| async { ApiError::NotFound })
+        .fallback(panel::serve)
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(from_fn_with_state(
@@ -138,7 +142,7 @@ pub fn router(state: ApiState) -> Router {
     SECURITY_HEADERS
         .into_iter()
         .fold(router, |router, (name, value)| {
-            router.layer(SetResponseHeaderLayer::overriding(name, value))
+            router.layer(SetResponseHeaderLayer::if_not_present(name, value))
         })
 }
 

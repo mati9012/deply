@@ -33,6 +33,8 @@ Every behaviour change needs an end-to-end test against real Docker, PostgreSQL,
 cargo fmt --all --check
 cargo clippy --workspace --all-targets
 cargo test --workspace --lib --bins
+npm --prefix apps/web run lint
+npm --prefix apps/web run build
 cargo test --package deply --test e2e -- --test-threads=4
 ```
 

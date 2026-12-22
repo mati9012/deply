@@ -1,0 +1,149 @@
+export type DeploymentStatus =
+  | "queued"
+  | "preparing"
+  | "building"
+  | "built"
+  | "starting"
+  | "health_checking"
+  | "switching_traffic"
+  | "live"
+  | "successful"
+  | "failed"
+  | "cancelled";
+
+export interface Session {
+  email: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+}
+
+export interface Settings {
+  repository: string;
+  branch: string;
+  port: number;
+  health_path: string;
+  memory_mb: number;
+  cpu_millis: number;
+}
+
+export interface Application extends Settings {
+  id: string;
+  project_id: string;
+  project_name: string;
+  name: string;
+  hostname: string;
+  url: string;
+  live_deployment_id: string | null;
+  is_stopped: boolean;
+}
+
+export interface ApplicationStatus {
+  state: "not_deployed" | "running" | "stopped" | "crashed";
+  started_at: string | null;
+  restarts: number;
+}
+
+export interface Sample {
+  at: string;
+  cpu_percent: number;
+  memory_bytes: number;
+}
+
+export interface Deployment {
+  id: string;
+  application_id: string;
+  number: number;
+  version: string;
+  replaces_version: string | null;
+  is_restore: boolean;
+  port: number;
+  health_path: string;
+  status: DeploymentStatus;
+  commit_sha: string | null;
+  commit_message: string | null;
+  failed_stage: DeploymentStatus | null;
+  failure_code: string | null;
+  failure_message: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface DeploymentSummary extends Deployment {
+  application_name: string;
+  project_name: string;
+}
+
+export interface ApplicationSummary extends Application {
+  status: ApplicationStatus;
+  usage: Sample | null;
+  live_version: string | null;
+  latest_deployment: Deployment | null;
+}
+
+export interface Stage {
+  status: DeploymentStatus;
+  started_at: string;
+}
+
+export interface LogLine {
+  id: number;
+  message: string;
+  created_at: string;
+}
+
+export interface ServerUsage {
+  name: string | null;
+  address: string | null;
+  cpu_percent: number;
+  memory_used_bytes: number;
+  memory_total_bytes: number;
+  disk_used_bytes: number;
+  disk_total_bytes: number;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+export const SIGNED_OUT_EVENT = "deply:signed-out";
+
+export async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ApiError(0, "unreachable", "Deply is not responding.");
+  }
+  if (response.ok) {
+    return (response.status === 204 ? undefined : await response.json()) as T;
+  }
+  const details = (await response.json().catch(() => null)) as {
+    error?: { code: string; message: string };
+  } | null;
+  const code = details?.error?.code ?? "internal_error";
+  if (code === "unauthenticated") {
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  }
+  throw new ApiError(response.status, code, details?.error?.message ?? response.statusText);
+}
+
+export const get = <T>(path: string) => request<T>("GET", path);
+export const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body);
+export const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);

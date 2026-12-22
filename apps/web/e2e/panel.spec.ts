@@ -1,0 +1,182 @@
+import { execFileSync } from "node:child_process";
+import { type Page, expect, test } from "@playwright/test";
+
+const EMAIL = "owner@example.test";
+const PASSWORD = "correct horse battery staple";
+
+function environment(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} is not set`);
+  }
+  return value;
+}
+
+function website(content: string, build = "true"): string {
+  return `FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+RUN ${build} && mkdir /www && echo ok > /www/health && echo ${content} > /www/index.html
+CMD ["httpd", "-f", "-p", "3000", "-h", "/www"]
+`;
+}
+
+function publish(dockerfile: string) {
+  const container = environment("DEPLY_E2E_GIT");
+  execFileSync("docker", ["exec", "--interactive", container, "publish", "user/web", "main"], {
+    input: dockerfile,
+  });
+}
+
+function collectProblems(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !message.text().includes("status of 40")) {
+      problems.push(message.text());
+    }
+  });
+  return problems;
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(0);
+}
+
+async function snapshot(page: Page, name: string) {
+  const directory = process.env.DEPLY_E2E_SCREENSHOTS;
+  if (directory) {
+    await page.screenshot({ path: `${directory}/${name}.png`, fullPage: true });
+  }
+}
+
+test("the owner sets up the server and manages an application", async ({ page, context }) => {
+  const problems = collectProblems(page);
+  const heading = (name: string | RegExp) => page.getByRole("heading", { level: 1, name });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+  await test.step("creates the account only with a valid code", async () => {
+    await page.goto("/");
+    await expect(heading("Sign in")).toBeVisible();
+    await page.getByRole("link", { name: "First time here?" }).click();
+    await page.getByLabel("Setup code").fill("0000-0000-0000");
+    await page.getByLabel("Email").fill(EMAIL);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await button("Create account").click();
+    await expect(page.getByRole("alert")).toContainText("wrong or expired");
+    await snapshot(page, "setup");
+    await page.getByLabel("Setup code").fill(environment("DEPLY_E2E_CODE"));
+    await button("Create account").click();
+    await expect(heading("Deploy your first application")).toBeVisible();
+  });
+
+  await test.step("deploys the first version with live progress", async () => {
+    publish(website("first", "echo compiling && sleep 3"));
+    await page.getByRole("link", { name: "Create application" }).click();
+    await page.getByLabel("Project name").fill("shop");
+    await page.getByLabel("Name", { exact: true }).fill("web");
+    await page.getByLabel("Repository").fill("user/web");
+    await page.getByLabel("Memory").selectOption("128");
+    await snapshot(page, "create");
+    await button("Deploy").click();
+    await expect(heading("Deploying v0.1.0")).toBeVisible();
+    await expect(page.getByRole("log")).toContainText("compiling");
+    await expect(heading("v0.1.0 is live")).toBeVisible();
+    await expect(page.getByRole("log")).toContainText("Deployment is live.");
+    const popup = context.waitForEvent("page");
+    await page.getByRole("link", { name: "Open web" }).click();
+    await expect((await popup).locator("body")).toHaveText("first");
+    await (await popup).close();
+  });
+
+  await test.step("explains a failed deployment", async () => {
+    publish(website("broken", "echo missing library && exit 7"));
+    await page.getByRole("link", { name: "web", exact: true }).click();
+    await button("Deploy").click();
+    await expect(heading("v0.1.1 failed to deploy")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "The image could not be built." })).toBeVisible();
+    await expect(page.locator("pre")).toContainText("missing library");
+    await expect(page.getByText("v0.1.0 stayed live the whole time.")).toBeVisible();
+    await snapshot(page, "failed");
+  });
+
+  await test.step("cancels a deployment", async () => {
+    publish(website("slow", "sleep 120"));
+    await button("Try again").click();
+    await expect(page.getByText("Clone and build image")).toBeVisible();
+    await expect(page.locator("[aria-current=step]")).toContainText("Clone and build image");
+    await snapshot(page, "progress");
+    await button("Cancel deployment").click();
+    await expect(heading("Deployment cancelled")).toBeVisible();
+  });
+
+  await test.step("restores an earlier version", async () => {
+    publish(website("second"));
+    await button("Deploy again").click();
+    await expect(heading("v0.1.3 is live")).toBeVisible();
+    await page.getByRole("link", { name: "web", exact: true }).click();
+    await page.getByRole("link", { name: "Rollback" }).click();
+    await expect(page.getByRole("row", { name: /v0\.1\.3/ })).toContainText("Serving traffic");
+    await snapshot(page, "history");
+    await button("Restore").click();
+    await expect(page.getByRole("dialog")).toContainText("Restore version v0.1.0?");
+    await snapshot(page, "restore");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await button("Restore").click();
+    await button("Restore v0.1.0").click();
+    await expect(heading("v0.1.0 is live")).toBeVisible();
+  });
+
+  await test.step("stops, starts and changes the application", async () => {
+    await page.getByRole("link", { name: "web", exact: true }).click();
+    await expect(page.getByText("Running")).toBeVisible();
+    await button("Stop").click();
+    await expect(page.getByText("Stopped")).toBeVisible();
+    await button("Start").click();
+    await expect(page.getByText("Running")).toBeVisible();
+    await expect(page.getByRole("img", { name: /CPU over the last hour/ })).toBeVisible();
+    await snapshot(page, "application");
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByLabel("Port").fill("8000");
+    await button("Save").click();
+    await expect(page.getByRole("status")).toContainText("Saved");
+    await page.reload();
+    await expect(page.getByLabel("Port")).toHaveValue("8000");
+  });
+
+  await test.step("works in Polish and on a phone", async () => {
+    await button("Polski").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "pl");
+    await page.getByRole("link", { name: "Przegląd" }).first().click();
+    await expect(heading("Wszystko działa")).toBeVisible();
+    await snapshot(page, "overview-pl");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectNoHorizontalOverflow(page);
+    await page.getByRole("link", { name: "web", exact: true }).click();
+    await expect(heading("web")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await snapshot(page, "phone-pl");
+    await button("Menu").click();
+    await page.getByRole("link", { name: "Wdrożenia", exact: true }).first().click();
+    await expect(heading("Wdrożenia")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  await test.step("signs out and in again", async () => {
+    await button("Menu").click();
+    await button("Wyloguj").click();
+    await expect(heading("Zaloguj się")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await page.getByLabel("E-mail").fill(EMAIL);
+    await page.getByLabel("Hasło").fill("not the right password");
+    await button("Zaloguj się").click();
+    await expect(page.getByRole("alert")).toContainText("nieprawidłowe");
+    await page.getByLabel("Hasło").fill(PASSWORD);
+    await button("Zaloguj się").click();
+    await expect(heading("Wdrożenia")).toBeVisible();
+  });
+
+  expect(problems).toEqual([]);
+});

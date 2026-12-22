@@ -2,7 +2,7 @@
 
 [Polska wersja](architecture.pl.md)
 
-Deply is a modular monolith: one binary with an HTTP API and a deployment worker, PostgreSQL for state, and Docker for everything that runs.
+Deply is a modular monolith: one binary with a web panel, an HTTP API and a deployment worker, PostgreSQL for state, and Docker for everything that runs.
 
 ```text
 client ──> Deply API ──> PostgreSQL (state, job queue, audit log)
@@ -25,6 +25,7 @@ visitor ──> Caddy ──> application container (private network)
 | `deployment` | Pipeline, retries, cancelling, recovery, application control, live events |
 | `monitoring` | Application state, CPU and memory history, server usage |
 | `api` | HTTP routes and request guards |
+| `apps/web` | React panel, compiled to static files and embedded in the binary |
 | `apps/server` | Configuration, the `server` and `setup` commands, end-to-end tests |
 
 ## Deployment
@@ -47,6 +48,10 @@ Deply numbers versions itself: `v0.1.0`, `v0.1.1` and so on. Restoring a version
 
 A deployment can be cancelled until `switching_traffic`. The worker stops the build or the new container and the old version stays live.
 
+## Panel
+
+The panel is served from the same address as the API with a policy that allows only its own scripts, styles and fonts. It loads nothing from other servers. The setup screen is a separate address printed by `deply setup`, so no public route reveals whether the server already has an owner.
+
 ## Live events
 
 `/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
@@ -67,6 +72,9 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Reverse proxy | Caddy | Automatic HTTPS later, no Docker socket needed |
 | First start | One-time code, loopback only | Nobody else can claim the server first |
 | Git sources | Public repositories on github.com | No SSRF. Private ones come with the GitHub App |
+| Panel | React and Vite, embedded in the binary | One address, no CORS, no Node.js on the server |
+| Panel languages | English and Polish | Chosen from the browser, remembered per device |
+| Unfinished sections | Hidden | No dead links |
 | Versions | Deply numbers them itself | Works without Git tags and writes nothing to GitHub |
 | Live updates | WebSocket | One channel for statuses and logs |
 | Metrics | Last hour in memory | No constant writes to the database |
