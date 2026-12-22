@@ -112,6 +112,10 @@ export interface LogLine {
   created_at: string;
 }
 
+export type ApplicationLog =
+  | { type: "source"; version: string }
+  | { type: "line"; at: string; message: string };
+
 export interface ServerUsage {
   name: string | null;
   address: string | null;

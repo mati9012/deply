@@ -1,10 +1,14 @@
 mod docker;
 mod lines;
+mod secrets;
 
 use std::{collections::HashMap, path::PathBuf};
 
 use async_trait::async_trait;
 use deply_core::{ApplicationId, CommitSha, DeploymentId, Failure, ResourceLimits};
+use futures_util::stream::BoxStream;
+use serde::Serialize;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 
 pub use docker::DockerRuntime;
@@ -47,9 +51,25 @@ pub struct ApplicationContainer {
     pub application_id: ApplicationId,
     pub image_id: String,
     pub port: i32,
-    pub environment: Vec<String>,
+    pub environment: Vec<ContainerVariable>,
     pub limits: ResourceLimits,
 }
+
+#[derive(Clone)]
+pub struct ContainerVariable {
+    pub name: String,
+    pub value: String,
+    pub is_secret: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ApplicationLogLine {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub message: String,
+}
+
+pub type LogStream = BoxStream<'static, Result<ApplicationLogLine, RuntimeError>>;
 
 pub struct ServiceContainer {
     pub name: &'static str,
@@ -92,7 +112,15 @@ pub trait ContainerRuntime: Send + Sync {
         &self,
         id: DeploymentId,
     ) -> Result<Option<ContainerUsage>, RuntimeError>;
-    async fn application_logs(&self, id: DeploymentId) -> Result<Vec<String>, RuntimeError>;
+    async fn application_logs(
+        &self,
+        id: DeploymentId,
+    ) -> Result<Vec<ApplicationLogLine>, RuntimeError>;
+    async fn follow_application_logs(
+        &self,
+        id: DeploymentId,
+        after: Option<OffsetDateTime>,
+    ) -> Result<LogStream, RuntimeError>;
     async fn keep_application_running(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn stop_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError>;

@@ -1106,6 +1106,67 @@ input::placeholder {
   white-space: pre-wrap;
 }
 
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.log-filters input {
+  flex: 1 1 240px;
+}
+
+.application-log {
+  flex: none;
+}
+
+.application-log .log-output {
+  height: max(320px, calc(100vh - 380px));
+  padding: 14px 0;
+}
+
+.application-log .log-line {
+  padding: 3px 22px;
+}
+
+.log-line[data-level="error"] {
+  background: rgb(248 113 113 / 9%);
+}
+
+.log-line[data-level="warning"] {
+  background: rgb(251 191 36 / 7%);
+}
+
+.log-line .log-level {
+  flex: none;
+  width: 42px;
+  color: var(--muted);
+}
+
+.log-line[data-level="error"] .log-level {
+  color: var(--bad);
+}
+
+.log-line[data-level="warning"] .log-level {
+  color: var(--warning);
+}
+
+.log-empty {
+  padding: 10px 22px;
+  font-family: var(--sans);
+  font-size: 14px;
+}
+
+.log-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border);
+}
+
 .failure {
   display: flex;
   flex-direction: column;

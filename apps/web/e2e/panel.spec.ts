@@ -15,7 +15,7 @@ function environment(name: string): string {
 function website(content: string, build = "true"): string {
   return `FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 RUN ${build} && mkdir /www && echo ok > /www/health && echo ${content} > /www/index.html
-CMD ["httpd", "-f", "-p", "3000", "-h", "/www"]
+CMD echo ready; echo "warning: token $API_TOKEN"; echo "error: no mail server" >&2; exec httpd -f -p 3000 -h /www
 `;
 }
 
@@ -152,6 +152,25 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await expect(page.getByLabel("Port")).toHaveValue("8000");
   });
 
+  await test.step("shows live logs without secrets", async () => {
+    await page.getByRole("link", { name: "Logs" }).click();
+    const output = page.getByRole("log");
+    await expect(page.getByText("Following live output from v0.1.0")).toBeVisible();
+    await expect(output).toContainText("warning: token ••••••");
+    await expect(output).toContainText("no mail server");
+    await snapshot(page, "logs");
+    await button("Errors").click();
+    await expect(output).not.toContainText("ready");
+    await expect(output).toContainText("no mail server");
+    await button("All").click();
+    await page.getByLabel("Search logs").fill("nothing like this");
+    await expect(output).toContainText("No lines match");
+    await page.getByLabel("Search logs").fill("");
+    await button("Pause").click();
+    await expect(page.getByText(/^Paused at/)).toBeVisible();
+    await button("Resume").click();
+  });
+
   await test.step("changes variables and replaces secrets", async () => {
     await page.getByRole("link", { name: "Environment" }).click();
     const secret = page.getByRole("form", { name: "API_TOKEN" });
@@ -187,6 +206,9 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await expect(heading("web")).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await snapshot(page, "phone-pl");
+    await page.getByRole("link", { name: "Logi" }).click();
+    await expect(page.getByRole("log")).toContainText("ready");
+    await expectNoHorizontalOverflow(page);
     await page.getByRole("link", { name: "Środowisko" }).click();
     await expect(heading("web")).toBeVisible();
     await expect(page.getByLabel("Wartość LOG_LEVEL")).toHaveValue("debug");

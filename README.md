@@ -20,12 +20,13 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Restoring an earlier version without a build, cancelling a deployment
 - Stopping, starting and restarting applications
 - Environment variables and encrypted secrets that cannot be read back
+- Live application logs with search and levels, secrets masked
 - CPU and memory of each application over the last hour, and the usage of the server
 - Recovery of applications and interrupted deployments after a restart
 
 ## Not built yet
 
-Live application logs, private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
+Private repositories, webhooks, domains and HTTPS, databases, deleting applications, and the installer.
 
 ## Run it locally
 
@@ -79,6 +80,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET | `/api/v1/apps/{id}/status` | Container state, start time and restarts |
 | GET | `/api/v1/apps/{id}/metrics` | CPU and memory over the last hour |
 | POST | `/api/v1/apps/{id}/start`, `stop`, `restart` | Control the live version |
+| GET | `/api/v1/apps/{id}/logs` | Live application logs over WebSocket |
 | GET | `/api/v1/apps/{id}/environment` | Variables, and names of secrets without their values |
 | PUT, DELETE | `/api/v1/apps/{id}/environment/{name}` | Set or remove a variable or a secret |
 | POST | `/api/v1/apps/{id}/deploy` | Deploy, with an optional `Idempotency-Key` |

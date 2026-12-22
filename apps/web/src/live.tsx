@@ -20,31 +20,41 @@ type Listener = (event: LiveEvent) => void;
 const RECONNECT_DELAY_MS = 2000;
 const LiveContext = createContext<Set<Listener>>(new Set());
 
+export function openSocket<T>(
+  path: string,
+  { onOpen, onMessage }: { onOpen: () => void; onMessage: (message: T) => void },
+): () => void {
+  let socket: WebSocket;
+  let retry: ReturnType<typeof setTimeout>;
+  let isClosed = false;
+  const connect = () => {
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${scheme}://${location.host}/api/v1${path}`);
+    socket.onopen = onOpen;
+    socket.onmessage = ({ data }) => onMessage(JSON.parse(data as string) as T);
+    socket.onclose = () => {
+      if (!isClosed) {
+        retry = setTimeout(connect, RECONNECT_DELAY_MS);
+      }
+    };
+  };
+  connect();
+  return () => {
+    isClosed = true;
+    clearTimeout(retry);
+    socket.close();
+  };
+}
+
 export function LiveProvider({ children }: { children: ReactNode }) {
   const [listeners] = useState(() => new Set<Listener>());
 
   useEffect(() => {
-    let socket: WebSocket;
-    let retry: ReturnType<typeof setTimeout>;
-    let isClosed = false;
     const announce = (event: LiveEvent) => listeners.forEach((listener) => listener(event));
-    const connect = () => {
-      const scheme = location.protocol === "https:" ? "wss" : "ws";
-      socket = new WebSocket(`${scheme}://${location.host}/api/v1/ws`);
-      socket.onopen = () => announce({ type: "connected" });
-      socket.onmessage = (message) => announce(JSON.parse(message.data as string) as LiveEvent);
-      socket.onclose = () => {
-        if (!isClosed) {
-          retry = setTimeout(connect, RECONNECT_DELAY_MS);
-        }
-      };
-    };
-    connect();
-    return () => {
-      isClosed = true;
-      clearTimeout(retry);
-      socket.close();
-    };
+    return openSocket("/ws", {
+      onOpen: () => announce({ type: "connected" }),
+      onMessage: announce,
+    });
   }, [listeners]);
 
   return <LiveContext value={listeners}>{children}</LiveContext>;

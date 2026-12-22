@@ -14,10 +14,14 @@ use crate::harness::{Stack, text, website};
 
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-async fn open(stack: &Stack, headers: &[(&'static str, &str)]) -> Result<Result<Socket, u16>> {
-    let mut request = format!("ws://{}/api/v1/ws", stack.address).into_client_request()?;
+pub async fn open(
+    stack: &Stack,
+    path: &str,
+    headers: &[(&'static str, &str)],
+) -> Result<Result<Socket, u16>> {
+    let mut request = format!("ws://{}/api/v1/{path}", stack.address).into_client_request()?;
     for (name, value) in headers {
         request.headers_mut().insert(*name, value.parse()?);
     }
@@ -28,7 +32,7 @@ async fn open(stack: &Stack, headers: &[(&'static str, &str)]) -> Result<Result<
     }
 }
 
-async fn next_event(socket: &mut Socket) -> Result<Option<Value>> {
+pub async fn next_event(socket: &mut Socket) -> Result<Option<Value>> {
     loop {
         match timeout(EVENT_DEADLINE, socket.next()).await? {
             Some(Ok(Message::Text(text))) => return Ok(Some(serde_json::from_str(&text)?)),
@@ -61,11 +65,11 @@ async fn only_the_signed_in_panel_receives_live_events() -> Result<()> {
         ),
     ];
     for (headers, expected) in rejected {
-        let status = open(&stack, &headers).await?.err();
+        let status = open(&stack, "ws", &headers).await?.err();
         assert_eq!(status, Some(expected), "{headers:?}");
     }
 
-    let mut socket = open(&stack, &[("cookie", cookie), ("origin", &origin)])
+    let mut socket = open(&stack, "ws", &[("cookie", cookie), ("origin", &origin)])
         .await?
         .ok()
         .context("the panel was rejected")?;

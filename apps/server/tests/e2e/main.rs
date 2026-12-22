@@ -5,5 +5,6 @@ mod environment;
 mod events;
 mod failures;
 mod harness;
+mod logs;
 mod panel;
 mod recovery;

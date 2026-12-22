@@ -2,6 +2,7 @@ mod control;
 mod environment;
 mod events;
 mod log;
+mod log_stream;
 
 use std::{sync::Arc, time::Duration};
 
@@ -19,6 +20,7 @@ pub use control::{ApplicationAction, ControlError};
 use environment::Environment;
 pub use environment::EnvironmentError;
 pub use events::{Event, Events};
+pub use log_stream::ApplicationLog;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_ATTEMPTS: i32 = 3;
@@ -246,8 +248,7 @@ impl DeploymentEngine {
             application.health_path
         ))
         .await;
-        self.wait_until_healthy(&application, id, &environment, log)
-            .await?;
+        self.wait_until_healthy(&application, id, log).await?;
 
         self.advance(&application, id, HealthChecking, SwitchingTraffic)
             .await?;
@@ -306,7 +307,6 @@ impl DeploymentEngine {
         &self,
         application: &ApplicationRecord,
         id: DeploymentId,
-        environment: &Environment,
         log: &DeploymentLog,
     ) -> Result<(), Failure> {
         let mut routes = self.live_routes().await.map_err(storage_failure)?;
@@ -345,8 +345,7 @@ impl DeploymentEngine {
             sleep(HEALTH_INTERVAL).await;
         };
         for line in self.runtime.application_logs(id).await? {
-            log.write(&format!("app | {}", environment.hide_secrets(&line)))
-                .await;
+            log.write(&format!("app | {}", line.message)).await;
         }
         Err(failure)
     }
@@ -449,7 +448,7 @@ fn container_for(
         application_id: application.id,
         image_id,
         port,
-        environment: environment.entries.clone(),
+        environment: environment.variables.clone(),
         limits: application.limits(),
     }
 }

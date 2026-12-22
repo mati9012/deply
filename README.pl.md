@@ -20,12 +20,13 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 - Przywracanie wcześniejszej wersji bez builda, anulowanie wdrożenia
 - Zatrzymywanie, uruchamianie i restart aplikacji
 - Zmienne środowiskowe i zaszyfrowane sekrety, których nie da się odczytać z powrotem
+- Logi aplikacji na żywo z wyszukiwaniem i poziomami, z zamaskowanymi sekretami
 - CPU i pamięć każdej aplikacji z ostatniej godziny oraz zużycie serwera
 - Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie
 
 ## Czego jeszcze nie ma
 
-Logi aplikacji na żywo, prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
+Prywatne repozytoria, webhooki, domeny i HTTPS, bazy danych, usuwanie aplikacji oraz installer.
 
 ## Uruchomienie lokalne
 

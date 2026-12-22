@@ -57,11 +57,13 @@ The panel is served from the same address as the API with a policy that allows o
 
 Variables are stored as text and secrets are encrypted with XChaCha20-Poly1305. The key lives in a separate file, so a database copy alone reveals nothing. Each value is bound to its application and name, so a value moved to another row does not decrypt. On start, Deply checks that the key belongs to the database and refuses to run without it.
 
-Values are given to the container when it starts, never to the build. After a change, the panel offers a restart. Secrets of at least 6 characters are masked in the application lines that Deply copies into the deployment log.
+Values are given to the container when it starts, never to the build. After a change, the panel offers a restart. Every line an application prints is masked before it leaves the runtime: values that were secret when the container started and have at least 6 characters are replaced.
 
 ## Live events
 
 `/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
+
+`/api/v1/apps/{id}/logs` is a separate socket with the same checks. It sends the last 500 lines of the live container and then new ones, and moves to the next version after a deployment. Deply does not store these lines: Docker keeps them until the container is removed.
 
 Containers are measured every 10 seconds. The last hour stays in memory and is lost when Deply restarts.
 

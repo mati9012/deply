@@ -7,6 +7,7 @@ import { LiveProvider } from "./live";
 import { ApplicationLayout } from "./screens/application";
 import { ApplicationEnvironment } from "./screens/application-environment";
 import { ApplicationHistory } from "./screens/application-history";
+import { ApplicationLogs } from "./screens/application-logs";
 import { ApplicationOverview } from "./screens/application-overview";
 import { ApplicationSettings } from "./screens/application-settings";
 import { Applications } from "./screens/applications";
@@ -65,6 +66,7 @@ export function App() {
           <Route path="applications/:id" element={<ApplicationLayout />}>
             <Route index element={<ApplicationOverview />} />
             <Route path="deployments" element={<ApplicationHistory />} />
+            <Route path="logs" element={<ApplicationLogs />} />
             <Route path="environment" element={<ApplicationEnvironment />} />
             <Route path="settings" element={<ApplicationSettings />} />
           </Route>

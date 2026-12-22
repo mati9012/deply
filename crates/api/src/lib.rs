@@ -113,6 +113,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/apps/{id}/start", post(applications::start))
         .route("/apps/{id}/stop", post(applications::stop))
         .route("/apps/{id}/restart", post(applications::restart))
+        .route("/apps/{id}/logs", get(events::application_logs))
         .route("/apps/{id}/environment", get(environment::list))
         .route(
             "/apps/{id}/environment/{name}",

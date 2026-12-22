@@ -57,11 +57,13 @@ Panel działa pod tym samym adresem co API, z polityką dopuszczającą tylko w�
 
 Zmienne są zapisane jako tekst, a sekrety szyfruje XChaCha20-Poly1305. Klucz leży w osobnym pliku, więc sama kopia bazy niczego nie ujawnia. Każda wartość jest związana z aplikacją i nazwą, więc przeniesiona do innego wiersza nie da się odszyfrować. Przy starcie Deply sprawdza, czy klucz pasuje do bazy, i bez niego nie działa.
 
-Wartości dostaje kontener przy uruchomieniu, a build nigdy. Po zmianie panel proponuje restart. Sekrety o długości co najmniej 6 znaków są maskowane w liniach aplikacji, które Deply kopiuje do logu wdrożenia.
+Wartości dostaje kontener przy uruchomieniu, a build nigdy. Po zmianie panel proponuje restart. Każda linia wypisana przez aplikację jest maskowana, zanim opuści warstwę kontenerów: znikają wartości, które przy starcie kontenera były sekretami i mają co najmniej 6 znaków.
 
 ## Zdarzenia na żywo
 
 `/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
+
+`/api/v1/apps/{id}/logs` to osobne połączenie z tymi samymi kontrolami. Wysyła ostatnie 500 linii aktywnego kontenera, potem nowe, a po wdrożeniu przechodzi na kolejną wersję. Deply nie zapisuje tych linii: Docker trzyma je do usunięcia kontenera.
 
 Kontenery są mierzone co 10 sekund. Ostatnia godzina jest w pamięci i znika po restarcie Deply.
 

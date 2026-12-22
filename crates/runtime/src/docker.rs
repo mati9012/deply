@@ -1,6 +1,6 @@
 mod build;
 
-use std::{collections::HashMap, pin::pin};
+use std::{collections::HashMap, future::ready, pin::pin};
 
 use async_trait::async_trait;
 use bollard::{
@@ -21,17 +21,20 @@ use bollard::{
 };
 use deply_core::{ApplicationId, DeploymentId, Failure};
 use futures_util::{StreamExt, TryStreamExt};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::io::AsyncWriteExt;
 
 use crate::{
-    ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState, ContainerStatus,
-    ContainerUsage, RuntimeConfig, RuntimeError, ServiceContainer, lines::LineBuffer,
+    ApplicationContainer, ApplicationLogLine, BuildRequest, ContainerRuntime, ContainerState,
+    ContainerStatus, ContainerUsage, LogStream, RuntimeConfig, RuntimeError, ServiceContainer,
+    lines::readable_line, secrets::HiddenValues,
 };
 
 const REQUEST_TIMEOUT_SECONDS: u64 = 300;
 const STOP_TIMEOUT_SECONDS: i32 = 10;
 const APPLICATION_PIDS_LIMIT: i64 = 512;
 const APPLICATION_LOG_TAIL: &str = "100";
+const FOLLOWED_LOG_TAIL: &str = "500";
 const BYTES_PER_MEGABYTE: i64 = 1024 * 1024;
 const NANO_CPUS_PER_MILLI: i64 = 1_000_000;
 const NOT_FOUND: u16 = 404;
@@ -41,6 +44,7 @@ const INSTANCE_LABEL: &str = "deply.instance";
 const ROLE_LABEL: &str = "deply.role";
 const DEPLOYMENT_LABEL: &str = "deply.deployment";
 const REVISION_LABEL: &str = "deply.revision";
+const SECRETS_LABEL: &str = "deply.secrets";
 const ROOTLESS_SECURITY_OPTION: &str = "name=rootless";
 
 pub struct DockerRuntime {
@@ -143,6 +147,34 @@ impl DockerRuntime {
         Ok(())
     }
 
+    async fn read_logs(
+        &self,
+        id: DeploymentId,
+        options: LogsOptionsBuilder,
+    ) -> Result<LogStream, RuntimeError> {
+        let name = self.application_host(id);
+        let config = self.docker.inspect_container(&name, None).await?.config;
+        let hidden = config.map_or_else(HiddenValues::default, |config| {
+            let environment = config.env.unwrap_or_default();
+            let labels = config.labels.unwrap_or_default();
+            let secrets = labels.get(SECRETS_LABEL).map_or("", String::as_str);
+            HiddenValues::new(
+                environment
+                    .iter()
+                    .filter_map(|variable| variable.split_once('='))
+                    .filter(|(name, _)| secrets.split(',').any(|secret| secret == *name))
+                    .map(|(_, value)| value),
+            )
+        });
+        let options = options.stdout(true).stderr(true).timestamps(true).build();
+        Ok(self
+            .docker
+            .logs(&name, Some(options))
+            .map_err(RuntimeError::from)
+            .try_filter_map(move |record| ready(Ok(log_line(&record.into_bytes(), &hidden))))
+            .boxed())
+    }
+
     async fn remove(&self, name: &str) -> Result<(), RuntimeError> {
         let options = RemoveContainerOptionsBuilder::new()
             .force(true)
@@ -187,12 +219,24 @@ impl ContainerRuntime for DockerRuntime {
         let name = self.application_host(container.deployment_id);
         self.remove(&name).await?;
         let memory = i64::from(container.limits.memory_mb) * BYTES_PER_MEGABYTE;
-        let mut environment = container.environment.clone();
-        environment.push(format!("PORT={}", container.port));
+        let environment = container
+            .environment
+            .iter()
+            .map(|variable| format!("{}={}", variable.name, variable.value))
+            .chain([format!("PORT={}", container.port)])
+            .collect();
+        let secrets: Vec<&str> = container
+            .environment
+            .iter()
+            .filter(|variable| variable.is_secret)
+            .map(|variable| variable.name.as_str())
+            .collect();
+        let mut labels = self.deployment_labels("app", container.deployment_id);
+        labels.insert(SECRETS_LABEL.to_owned(), secrets.join(","));
         let body = ContainerCreateBody {
             image: Some(container.image_id.clone()),
             env: Some(environment),
-            labels: Some(self.deployment_labels("app", container.deployment_id)),
+            labels: Some(labels),
             host_config: Some(HostConfig {
                 network_mode: Some(network),
                 memory: Some(memory),
@@ -270,20 +314,28 @@ impl ContainerRuntime for DockerRuntime {
             }))
     }
 
-    async fn application_logs(&self, id: DeploymentId) -> Result<Vec<String>, RuntimeError> {
+    async fn application_logs(
+        &self,
+        id: DeploymentId,
+    ) -> Result<Vec<ApplicationLogLine>, RuntimeError> {
+        let options = LogsOptionsBuilder::new().tail(APPLICATION_LOG_TAIL);
+        self.read_logs(id, options).await?.try_collect().await
+    }
+
+    async fn follow_application_logs(
+        &self,
+        id: DeploymentId,
+        after: Option<OffsetDateTime>,
+    ) -> Result<LogStream, RuntimeError> {
+        let since = after.map_or(0, OffsetDateTime::unix_timestamp);
         let options = LogsOptionsBuilder::new()
-            .stdout(true)
-            .stderr(true)
-            .tail(APPLICATION_LOG_TAIL)
-            .build();
-        let mut output = self.docker.logs(&self.application_host(id), Some(options));
-        let mut buffer = LineBuffer::default();
-        let mut lines = Vec::new();
-        while let Some(chunk) = output.next().await {
-            lines.extend(buffer.push(&chunk?.into_bytes()));
-        }
-        lines.extend(buffer.take());
-        Ok(lines)
+            .follow(true)
+            .tail(FOLLOWED_LOG_TAIL)
+            .since(i32::try_from(since).unwrap_or(i32::MAX));
+        let lines = self.read_logs(id, options).await?;
+        Ok(lines
+            .try_filter(move |line| ready(after.is_none_or(|after| line.at > after)))
+            .boxed())
     }
 
     async fn keep_application_running(&self, id: DeploymentId) -> Result<(), RuntimeError> {
@@ -494,6 +546,15 @@ fn rotated_logs() -> HostConfigLogConfig {
             ("max-file".to_owned(), "3".to_owned()),
         ])),
     }
+}
+
+fn log_line(record: &[u8], hidden: &HiddenValues) -> Option<ApplicationLogLine> {
+    let separator = record.iter().position(|byte| *byte == b' ')?;
+    let (at, message) = record.split_at(separator);
+    Some(ApplicationLogLine {
+        at: OffsetDateTime::parse(str::from_utf8(at).ok()?, &Rfc3339).ok()?,
+        message: readable_line(&message[1..], hidden)?,
+    })
 }
 
 fn optional<T>(result: Result<T, DockerError>) -> Result<Option<T>, DockerError> {
