@@ -17,8 +17,6 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const POSTGRES_IMAGE: &str =
-    "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325";
 const GIT_IMAGE: &str = "deply-e2e-git-server";
 const GIT_HOST: &str = "git-server.test";
 const READY_DEADLINE: Duration = Duration::from_secs(60);
@@ -58,6 +56,13 @@ impl Stack {
         Ok(stack)
     }
 
+    fn postgres_image() -> Result<&'static str> {
+        include_str!("../../../../compose.yml")
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("image: "))
+            .context("compose.yml has no PostgreSQL image")
+    }
+
     async fn start_postgres(&self) -> Result<()> {
         let name = format!("{}-postgres", self.instance);
         docker(&[
@@ -69,7 +74,7 @@ impl Stack {
             "POSTGRES_PASSWORD=e2e",
             "--publish",
             &format!("127.0.0.1:{}:5432", self.postgres_port),
-            POSTGRES_IMAGE,
+            Self::postgres_image()?,
         ])?;
         let deadline = Instant::now() + READY_DEADLINE;
         while docker(&[

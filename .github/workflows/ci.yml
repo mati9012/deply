@@ -41,6 +41,7 @@ jobs:
       - run: echo "DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock" >> "$GITHUB_ENV"
       - run: docker info --format '{{.SecurityOptions}} {{.CgroupDriver}}' | grep rootless
       - run: cargo test --package deply --test e2e --locked -- --test-threads=4
+      - run: scripts/check-compose.sh
 
   dependencies:
     name: Dependencies
