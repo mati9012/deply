@@ -132,6 +132,8 @@ export interface ServerDomain {
   hostname: string;
   found_addresses: string[];
   is_verified: boolean;
+  panel_hostname: string;
+  is_panel_public: boolean;
 }
 
 export interface Domain {

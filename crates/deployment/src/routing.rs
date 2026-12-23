@@ -88,6 +88,9 @@ impl DeploymentEngine {
                 });
             }
         }
+        if let Some(hostname) = self.panel_hostname().await? {
+            routes.push(Route::panel(&hostname));
+        }
         routes.extend(
             applications
                 .into_values()

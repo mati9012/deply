@@ -85,7 +85,11 @@ pub async fn register(State(state): State<ApiState>) -> Result<Json<Registration
     let token = generate_session_token().map_err(|_| ApiError::Internal)?;
     let token = token.expose();
     state.github_registration.begin(token);
-    let page = format!("{}/github", state.origin);
+    let panel = state
+        .panel_address()
+        .await?
+        .ok_or(ApiError::ForeignRequest)?;
+    let page = format!("{}/github", panel.origin);
     let suffix = hash_token(token);
     let manifest = json!({
         "name": format!("Deply {}", &suffix[..NAME_SUFFIX_LENGTH]),

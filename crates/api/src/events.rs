@@ -29,7 +29,7 @@ pub async fn connect(
         let event = events.recv().await.ok()?;
         Some((event, events))
     });
-    open(state, &headers, upgrade, events)
+    open(state, &headers, upgrade, events).await
 }
 
 pub async fn application_logs(
@@ -46,7 +46,7 @@ pub async fn application_logs(
         (received > 0).then_some((batch, receiver))
     });
     let engine = Arc::clone(&state.engine);
-    let response = open(state, &headers, upgrade, batches)?;
+    let response = open(state, &headers, upgrade, batches).await?;
     tokio::spawn(async move {
         if let Err(error) = engine.stream_logs(id, sender).await {
             tracing::error!(application = %id, ?error, "could not stream application logs");
@@ -55,13 +55,13 @@ pub async fn application_logs(
     Ok(response)
 }
 
-fn open<T: Serialize + Send + 'static>(
+async fn open<T: Serialize + Send + 'static>(
     state: ApiState,
     headers: &HeaderMap,
     upgrade: WebSocketUpgrade,
     messages: impl Stream<Item = T> + Send + 'static,
 ) -> Result<Response, ApiError> {
-    if !guard::is_from_panel(headers, &state) {
+    if !guard::is_from_panel(headers, &state).await? {
         return Err(ApiError::ForeignRequest);
     }
     let token_hash = cookie::session_token(headers)

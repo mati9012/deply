@@ -5,14 +5,17 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use deply::{CertificateAuthority, PublicAccess, Resolver};
+use deply::{CertificateAuthority, PublicAccess, Resolver, reset_two_factor};
 use reqwest::{Certificate, Client, Method, StatusCode, header, redirect::Policy};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use crate::{
-    harness::{Owner, Stack, docker, free_port, is_rootless, text, website},
+    access::{DISABLE, LOGIN, code_after, enable_two_factor, error, with_code},
+    harness::{
+        OWNER_PASSWORD, Owner, Stack, docker, free_port, is_rootless, session_cookie, text, website,
+    },
     panel::run_browser_test,
 };
 
@@ -23,7 +26,9 @@ const DOMAIN: &str = "shop.example.test";
 const FOREIGN_DOMAIN: &str = "elsewhere.example.test";
 const API_DOMAIN: &str = "api.example.test";
 const SERVER_DOMAIN: &str = "firma.test";
-const SERVER_HOSTNAMES: [&str; 5] = [
+const PANEL_HOSTNAME: &str = "deply.firma.test";
+const SERVER_HOSTNAMES: [&str; 6] = [
+    PANEL_HOSTNAME,
     "deply-check.firma.test",
     "web.firma.test",
     "api-web.firma.test",
@@ -553,5 +558,137 @@ async fn applications_get_addresses_under_the_server_domain() -> Result<()> {
     let application = owner.get(&format!("/api/v1/apps/{newer}")).await?;
     assert_eq!(application["is_public"], false);
     assert_eq!(application["hostname"], "web.blog.localhost");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_panel_is_public_only_with_two_factor_login() -> Result<()> {
+    const PANEL: &str = "/api/v1/server/panel";
+    let mut stack = Stack::start().await?;
+    let cookie = stack.register().await?.cookie;
+    stack.resolver = Resolver {
+        overrides: SERVER_HOSTNAMES
+            .into_iter()
+            .map(|hostname| (hostname.to_owned(), SERVER_ADDRESS.into()))
+            .collect(),
+    };
+    let authority = open_to_visitors(&mut stack, &SERVER_HOSTNAMES).await?;
+    let owner = Owner {
+        stack: &stack,
+        cookie: cookie.clone(),
+    };
+    let change = async |path: &str, body: &Value| -> Result<StatusCode> {
+        Ok(owner.call(Method::PUT, path, Some(body)).await?.status())
+    };
+    let public = json!({ "is_public": true });
+    let private = json!({ "is_public": false });
+    let anonymous = stack.send(Method::PUT, PANEL, &[], Some(&public)).await?;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(change(PANEL, &public).await?, StatusCode::CONFLICT);
+    let server = json!({ "hostname": SERVER_DOMAIN });
+    assert_eq!(
+        change("/api/v1/server/domain", &server).await?,
+        StatusCode::NO_CONTENT
+    );
+
+    assert_eq!(
+        error(
+            &stack,
+            "/api/v1/auth/two-factor/confirm",
+            Some(&cookie),
+            &json!({ "code": "1" })
+        )
+        .await?,
+        "not_found"
+    );
+    assert_eq!(change(PANEL, &public).await?, StatusCode::CONFLICT);
+    let secret = enable_two_factor(&owner).await?;
+    assert_eq!(change(PANEL, &public).await?, StatusCode::NO_CONTENT);
+
+    let next = code_after(&secret, 1)?;
+    let removal = json!({ "password": OWNER_PASSWORD, "code": next });
+    assert_eq!(
+        error(&stack, DISABLE, Some(&cookie), &removal).await?,
+        "panel_public"
+    );
+    let application = owner.publish_application(&website("web")).await?;
+    let domains = format!("/api/v1/apps/{}/domains", text(&application, "id")?);
+    let taken = json!({ "hostname": PANEL_HOSTNAME, "service": null });
+    assert_eq!(
+        error(&stack, &domains, Some(&cookie), &taken).await?,
+        "already_exists"
+    );
+    let local = stack
+        .send(Method::GET, "/", &[("host", PANEL_HOSTNAME)], None)
+        .await?;
+    assert_eq!(local.status(), StatusCode::FORBIDDEN);
+
+    if cfg!(target_os = "linux") {
+        stack.query("UPDATE users SET last_two_factor_step = 0")?;
+        assert_panel_is_guarded(&stack, &authority, &secret).await?;
+    }
+    assert_eq!(change(PANEL, &private).await?, StatusCode::NO_CONTENT);
+    let (client, _, https_port) = visitor(&stack, &authority)?;
+    assert_hidden(&client, https_port, PANEL_HOSTNAME).await;
+
+    assert_eq!(change(PANEL, &public).await?, StatusCode::NO_CONTENT);
+    reset_two_factor(stack.config()?, &mut Vec::new()).await?;
+    assert_eq!(
+        stack.query("SELECT is_panel_public FROM server_domain")?,
+        "f"
+    );
+    let (client, _, https_port) = visitor(&stack, &authority)?;
+    let closed = client
+        .get(format!("https://{PANEL_HOSTNAME}:{https_port}/"))
+        .send()
+        .await;
+    assert!(closed.is_err() || closed.is_ok_and(|page| !page.status().is_success()));
+    Ok(())
+}
+
+async fn assert_panel_is_guarded(stack: &Stack, authority: &Authority, secret: &str) -> Result<()> {
+    let (client, _, https_port) = visitor(stack, authority)?;
+    let page = wait_for_page(&client, https_port, PANEL_HOSTNAME).await?;
+    assert!(page.contains("<title>Deply</title>"), "{page}");
+    let origin = format!("https://{PANEL_HOSTNAME}:{https_port}");
+    let sign_in = async |body: Value, headers: &[(&str, &str)]| -> Result<reqwest::Response> {
+        let request = client.post(format!("{origin}{LOGIN}")).json(&body);
+        let request = headers.iter().fold(request, |request, (name, value)| {
+            request.header(*name, *value)
+        });
+        Ok(request.send().await?)
+    };
+    let code = code_after(secret, 0)?;
+    let valid = with_code(OWNER_PASSWORD, &code);
+    let sibling = [
+        ("origin", "https://web.firma.test"),
+        ("sec-fetch-site", "same-site"),
+    ];
+    let refused = sign_in(valid.clone(), &sibling).await?;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let mut only_password = valid.clone();
+    only_password["code"] = Value::Null;
+    let refused = sign_in(only_password, &[("origin", &origin)]).await?;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+    let forged = [
+        ("origin", origin.as_str()),
+        ("x-forwarded-for", "198.51.100.7"),
+    ];
+    let signed_in = sign_in(valid, &forged).await?;
+    assert_eq!(signed_in.status(), StatusCode::OK);
+    assert!(
+        signed_in
+            .headers()
+            .contains_key(header::STRICT_TRANSPORT_SECURITY)
+    );
+    let session = client
+        .get(format!("{origin}/api/v1/auth/session"))
+        .header(header::COOKIE, session_cookie(&signed_in)?)
+        .send()
+        .await?;
+    assert_eq!(session.status(), StatusCode::OK);
+    let forged = stack.query("SELECT count(*) FROM audit_logs WHERE ip = '198.51.100.7'")?;
+    assert_eq!(forged, "0");
     Ok(())
 }

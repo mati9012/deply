@@ -161,6 +161,7 @@ pub struct ServiceContainer {
     pub user: Option<&'static str>,
     pub limits: Option<ResourceLimits>,
     pub volumes: HashMap<String, &'static str>,
+    pub host_directory: Option<(PathBuf, &'static str)>,
     pub temporary_directories: Vec<&'static str>,
     pub capabilities: Vec<String>,
     pub ports: Vec<PublishedPort>,

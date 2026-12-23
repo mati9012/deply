@@ -11,15 +11,17 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, time::sleep};
 use uuid::Uuid;
 
-use crate::harness::{OWNER_EMAIL, OWNER_PASSWORD, Stack, is_rootless, session_cookie, text};
+use crate::harness::{
+    OWNER_EMAIL, OWNER_PASSWORD, Owner, Stack, is_rootless, session_cookie, text,
+};
 
 const REGISTER: &str = "/api/v1/auth/register";
-const LOGIN: &str = "/api/v1/auth/login";
+pub const LOGIN: &str = "/api/v1/auth/login";
 const SESSION: &str = "/api/v1/auth/session";
 const PROJECTS: &str = "/api/v1/projects";
 const TWO_FACTOR: &str = "/api/v1/auth/two-factor";
 const CONFIRM: &str = "/api/v1/auth/two-factor/confirm";
-const DISABLE: &str = "/api/v1/auth/two-factor/disable";
+pub const DISABLE: &str = "/api/v1/auth/two-factor/disable";
 const WRONG_PASSWORD: &str = "wrong horse battery staple";
 
 fn registration(code: &str) -> Value {
@@ -256,7 +258,7 @@ async fn unsafe_server_configurations_do_not_start() -> Result<()> {
     Ok(())
 }
 
-fn code_after(secret: &str, steps: u64) -> Result<String> {
+pub fn code_after(secret: &str, steps: u64) -> Result<String> {
     let mut bits = String::new();
     for character in secret.chars() {
         let value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -276,7 +278,12 @@ fn code_after(secret: &str, steps: u64) -> Result<String> {
     Ok(format!("{:06}", number % 1_000_000))
 }
 
-async fn error(stack: &Stack, path: &str, cookie: Option<&str>, body: &Value) -> Result<String> {
+pub async fn error(
+    stack: &Stack,
+    path: &str,
+    cookie: Option<&str>,
+    body: &Value,
+) -> Result<String> {
     let origin = stack.url("");
     let mut headers = vec![("origin", origin.as_str())];
     headers.extend(cookie.map(|cookie| ("cookie", cookie)));
@@ -288,12 +295,12 @@ async fn error(stack: &Stack, path: &str, cookie: Option<&str>, body: &Value) ->
     text(&body["error"], "code")
 }
 
-fn with_code(password: &str, code: &str) -> Value {
+pub fn with_code(password: &str, code: &str) -> Value {
     json!({ "email": OWNER_EMAIL, "password": password, "code": code })
 }
 
-async fn enable_two_factor(stack: &Stack) -> Result<(String, String)> {
-    let owner = stack.register().await?;
+pub async fn enable_two_factor(owner: &Owner<'_>) -> Result<String> {
+    let stack = owner.stack;
     let cookie = Some(owner.cookie.as_str());
     let password = json!({ "password": OWNER_PASSWORD });
     let wrong = json!({ "password": WRONG_PASSWORD });
@@ -330,13 +337,17 @@ async fn enable_two_factor(stack: &Stack) -> Result<(String, String)> {
     );
     let stored = stack.query("SELECT encode(sealed_two_factor_secret, 'escape') FROM users")?;
     assert!(!stored.is_empty() && !stored.contains(&secret));
-    Ok((owner.cookie.clone(), secret))
+    Ok(secret)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stolen_password_is_not_enough_with_two_factor_login() -> Result<()> {
     let mut stack = Stack::start().await?;
-    let (cookie, secret) = enable_two_factor(&stack).await?;
+    let (cookie, secret) = {
+        let owner = stack.register().await?;
+        let secret = enable_two_factor(&owner).await?;
+        (owner.cookie.clone(), secret)
+    };
     stack.crash_server().await?;
     stack.start_server().await?;
 

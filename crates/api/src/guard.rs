@@ -1,4 +1,7 @@
-use std::{net::SocketAddr, time::Instant};
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Instant,
+};
 
 use axum::{
     extract::{ConnectInfo, Request, State},
@@ -11,6 +14,7 @@ use deply_auth::hash_token;
 use crate::{ApiState, cookie, error::ApiError};
 
 const FETCH_SITE_HEADER: &str = "sec-fetch-site";
+const FORWARDED_HEADER: &str = "x-forwarded-for";
 
 pub async fn require_session(
     State(state): State<ApiState>,
@@ -50,9 +54,13 @@ pub async fn reject_foreign_requests(
         .authority()
         .map(|authority| authority.as_str())
         .or_else(|| text(request.headers(), header::HOST.as_str()));
+    let panel = state
+        .panel_address()
+        .await?
+        .ok_or(ApiError::ForeignRequest)?;
     let is_safe_method = matches!(*request.method(), Method::GET | Method::HEAD);
-    if host == Some(&*state.host)
-        && (is_safe_method || is_same_origin(request.headers(), &state.origin))
+    if host == Some(&*panel.host)
+        && (is_safe_method || is_same_origin(request.headers(), &panel.origin))
     {
         Ok(next.run(request).await)
     } else {
@@ -60,8 +68,20 @@ pub async fn reject_foreign_requests(
     }
 }
 
-pub fn is_from_panel(headers: &HeaderMap, state: &ApiState) -> bool {
-    headers.contains_key(header::ORIGIN) && is_same_origin(headers, &state.origin)
+pub async fn is_from_panel(headers: &HeaderMap, state: &ApiState) -> Result<bool, ApiError> {
+    let panel = state.panel_address().await?;
+    Ok(headers.contains_key(header::ORIGIN)
+        && panel.is_some_and(|panel| is_same_origin(headers, &panel.origin)))
+}
+
+pub async fn identify_visitor(mut request: Request, next: Next) -> Result<Response, ApiError> {
+    let address: IpAddr = text(request.headers(), FORWARDED_HEADER)
+        .and_then(|addresses| addresses.rsplit(',').next()?.trim().parse().ok())
+        .ok_or(ApiError::ForeignRequest)?;
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from((address, 0))));
+    Ok(next.run(request).await)
 }
 
 pub async fn log_request(request: Request, next: Next) -> Response {

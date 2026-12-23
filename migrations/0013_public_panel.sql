@@ -1,0 +1,2 @@
+ALTER TABLE server_domain
+    ADD COLUMN is_panel_public BOOLEAN NOT NULL DEFAULT FALSE;

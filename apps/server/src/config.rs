@@ -31,6 +31,7 @@ pub struct Config {
     pub resolver: Resolver,
     pub secret_key_file: PathBuf,
     pub backup_directory: PathBuf,
+    pub panel_directory: PathBuf,
     pub database: PgConnectOptions,
     pub github: GitHub,
     pub push_check_interval: Duration,
@@ -59,6 +60,7 @@ impl Config {
             resolver: Resolver::default(),
             secret_key_file: state_path("DEPLY_SECRET_KEY_FILE", "secret.key")?,
             backup_directory: state_path("DEPLY_BACKUP_DIRECTORY", "backups")?,
+            panel_directory: state_path("DEPLY_PANEL_DIRECTORY", "panel")?,
             database: database
                 .parse()
                 .map_err(|_| anyhow!("DATABASE_URL is not a valid PostgreSQL address"))?,

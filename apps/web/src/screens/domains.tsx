@@ -157,6 +157,7 @@ function ServerDomainCard({
         </>
       )}
       {error && <ErrorNotice error={error} />}
+      {domain?.is_verified && <PanelAccess domain={domain} reload={reload} />}
       {domain && (
         <div className="actions">
           {isConfirming && <p>{server.removeWarning}</p>}
@@ -171,5 +172,41 @@ function ServerDomainCard({
         </div>
       )}
     </section>
+  );
+}
+
+function PanelAccess({ domain, reload }: { domain: ServerDomain; reload: () => void }) {
+  const { panel } = useMessages().domains;
+  const { isBusy, error, run } = useAction();
+  const { panel_hostname, is_panel_public } = domain;
+  const url = `https://${panel_hostname}`;
+  const change = () =>
+    run(async () => {
+      await put("/server/panel", { is_public: !is_panel_public });
+      reload();
+    });
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <h3>{is_panel_public ? panel.public : panel.private}</h3>
+          <p className="muted">
+            {is_panel_public ? (
+              <>
+                {panel.publicHint} <a href={url}>{panel_hostname}</a>
+              </>
+            ) : (
+              <>
+                {panel.privateHint(panel_hostname)} <Link to="/account">{panel.account}</Link>
+              </>
+            )}
+          </p>
+        </div>
+        <button type="button" className="button" disabled={isBusy} onClick={change}>
+          {is_panel_public ? panel.hide : panel.publish}
+        </button>
+      </div>
+      {error && <ErrorNotice error={error} />}
+    </>
   );
 }

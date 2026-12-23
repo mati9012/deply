@@ -18,6 +18,9 @@ test("the owner manages addresses under the server domain", async ({ page }) => 
   const server = page.getByRole("region", { name: "Server domain" });
   await expect(server).toContainText("Ready");
   await expect(server.getByLabel("Server domain")).toHaveValue("firma.test");
+  await expect(server).toContainText("The panel is private");
+  await button("Make the panel public").click();
+  await expect(server.getByRole("alert")).toContainText("Turn on two-factor login");
   await snapshot(page, "server-domain");
 
   await page.getByRole("link", { name: "web.firma.test", exact: true }).click();

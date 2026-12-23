@@ -105,6 +105,8 @@ Każda aplikacja dostaje swój adres w `DEPLY_URL`, a adresy usług w `DEPLY_URL
 
 Adresy lokalne i trasy health checków działają na osobnym porcie loopback i nie są dostępne przez porty 80 i 443. Panel zostaje na adresie loopback; otwórz go przez tunel SSH.
 
+Z domeną serwera i logowaniem dwuskładnikowym właściciel może też upublicznić panel pod `deply.example.com`. Caddy przekazuje wtedy żądania do gniazda Unix w `~/.local/state/deply/panel`, które dostaje tylko kontener proxy. Deply odpowiada przez nie tylko pod tym adresem, adres gościa bierze od Caddy, a przy każdym żądaniu sprawdza w bazie, czy panel nadal jest publiczny. Logowania dwuskładnikowego nie da się wyłączyć, dopóki panel jest publiczny, a `deply reset-two-factor` ukrywa panel.
+
 ## Bazy danych
 
 Każda baza to osobny kontener PostgreSQL 17 z własnym wolumenem, ograniczony do 512 MB pamięci i jednego rdzenia. Nie ma opublikowanego portu. Połączenie aplikacji dołącza bazę do prywatnej sieci tej aplikacji i dodaje zaszyfrowany `DATABASE_URL`; rozłączenie usuwa jedno i drugie. Połączyć można tylko aplikacje z tego samego projektu, każdą z jedną bazą.

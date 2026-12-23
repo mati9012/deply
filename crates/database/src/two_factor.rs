@@ -103,6 +103,13 @@ impl Database {
             .bind(user_id)
             .execute(&mut *transaction)
             .await?;
+        let is_panel_public: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT FROM server_domain WHERE is_panel_public)")
+                .fetch_one(&mut *transaction)
+                .await?;
+        if is_panel_public {
+            return Err(DatabaseError::PanelPublic);
+        }
         insert_audit(
             &mut *transaction,
             AuditEntry {
@@ -124,6 +131,9 @@ impl Database {
         )
         .execute(&mut *transaction)
         .await?;
+        sqlx::query("UPDATE server_domain SET is_panel_public = FALSE")
+            .execute(&mut *transaction)
+            .await?;
         sqlx::query("DELETE FROM sessions")
             .execute(&mut *transaction)
             .await?;

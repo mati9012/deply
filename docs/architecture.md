@@ -105,6 +105,8 @@ Every application gets its address in `DEPLY_URL`, and addresses of services in 
 
 Local addresses and health check routes are served on a separate loopback port and cannot be reached through ports 80 and 443. The panel stays on a loopback address; open it through an SSH tunnel.
 
+With a server domain and two-factor login the owner can also make the panel public at `deply.example.com`. Caddy then passes requests to a Unix socket in `~/.local/state/deply/panel`, which only the proxy container gets. Through it Deply answers only for that address, takes the address of the visitor from Caddy, and asks the database on every request whether the panel is still public. Two-factor login cannot be turned off while the panel is public, and `deply reset-two-factor` makes it private.
+
 ## Databases
 
 Each database is a separate PostgreSQL 17 container with its own volume, limited to 512 MB of memory and one core. It has no published port. Connecting an application joins the database to the private network of that application and adds an encrypted `DATABASE_URL`; disconnecting removes both. Only applications of the same project can connect, each to one database.

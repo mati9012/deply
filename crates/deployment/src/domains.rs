@@ -5,7 +5,7 @@ use std::{
 };
 
 use deply_core::{ApplicationId, DomainId, DomainName, ServerDomain, ServiceName, UserId};
-use deply_database::DomainRecord;
+use deply_database::{DatabaseError, DomainRecord};
 use tokio::{net::lookup_host, time::timeout};
 
 use crate::{ControlError, DeploymentEngine, Event};
@@ -110,6 +110,32 @@ impl DeploymentEngine {
         Ok(())
     }
 
+    pub(crate) async fn panel_hostname(&self) -> Result<Option<DomainName>, DatabaseError> {
+        let server = self.database.find_server_domain().await?;
+        Ok(server
+            .filter(|server| server.is_panel_public && server.verified_at.is_some())
+            .and_then(|server| server.hostname.panel_hostname()))
+    }
+
+    pub async fn panel_authority(&self) -> Result<Option<String>, DatabaseError> {
+        let hostname = self.panel_hostname().await?;
+        Ok(hostname.and_then(|hostname| self.proxy.public_authority(&hostname)))
+    }
+
+    pub async fn set_panel_visibility(
+        &self,
+        is_public: bool,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), ControlError> {
+        self.database
+            .set_panel_visibility(is_public, user_id, ip)
+            .await?;
+        self.apply_addresses().await?;
+        self.events.publish(Event::ServerDomainChanged);
+        Ok(())
+    }
+
     pub async fn set_visibility(
         &self,
         application_id: ApplicationId,
@@ -144,6 +170,7 @@ impl DeploymentEngine {
             self.database
                 .save_server_domain_addresses(&server.hostname, &found, is_verified)
                 .await?;
+            self.refresh_routes().await?;
             self.events.publish(Event::ServerDomainChanged);
         }
         Ok(())

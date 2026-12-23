@@ -387,12 +387,22 @@ export const en = {
     server: {
       title: "Server domain",
       hint: (domain: string) =>
-        `Every new application gets its own HTTPS address, such as app.${domain}. The panel stays private.`,
+        `Every new application gets its own HTTPS address, such as app.${domain}.`,
       ready: "Ready",
       save: "Save domain",
       remove: "Remove server domain",
       confirmRemove: "Remove and hide the applications",
       removeWarning: "Every address under this domain stops working.",
+    },
+    panel: {
+      public: "The panel is public",
+      publicHint: "Sign in from anywhere with your password and a code from your phone:",
+      private: "The panel is private",
+      privateHint: (hostname: string) =>
+        `It opens only through an SSH tunnel. It can also be public at ${hostname}, which needs two-factor login.`,
+      account: "Your account",
+      publish: "Make the panel public",
+      hide: "Make the panel private",
     },
     visibility: {
       title: "Visibility",
@@ -599,6 +609,8 @@ export const en = {
     nothing_to_back_up: "This application keeps no data in volumes.",
     unreachable: "Deply is not responding. Check your connection.",
     invalid_credentials: "The email or password is wrong.",
+    two_factor_missing: "Turn on two-factor login in your account first.",
+    panel_public: "Make the panel private before you turn off two-factor login.",
     wrong_password: "The password is wrong.",
     second_factor_required: "Enter the code from your authenticator app.",
     invalid_second_factor: "The code is wrong or was already used. Wait for the next one.",

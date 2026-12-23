@@ -631,12 +631,19 @@ impl ContainerRuntime for DockerRuntime {
                 )
             })
             .collect();
-        let revision = format!(
+        let mut revision = format!(
             "{}|{}|{}",
             service.image,
             service.command.join(" "),
             ports.join(" ")
         );
+        let host_directory = service
+            .host_directory
+            .as_ref()
+            .map(|(directory, path)| format!("{}:{path}", directory.display()));
+        if let Some(directory) = &host_directory {
+            revision = format!("{revision}|{directory}");
+        }
         let existing = optional(self.docker.inspect_container(&name, None).await)?;
         if let Some(container) = existing {
             let is_current = container
@@ -671,6 +678,7 @@ impl ContainerRuntime for DockerRuntime {
                         .volumes
                         .iter()
                         .map(|(volume, path)| format!("{}:{path}", self.resource_name(volume)))
+                        .chain(host_directory)
                         .collect(),
                 ),
                 tmpfs: Some(

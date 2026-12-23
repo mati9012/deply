@@ -64,6 +64,18 @@ const SECURITY_HEADERS: [(HeaderName, HeaderValue); 5] = [
 ];
 
 #[derive(Clone)]
+struct PanelAddress {
+    host: String,
+    origin: String,
+}
+
+#[derive(Clone)]
+enum Entrance {
+    Local(PanelAddress),
+    Public,
+}
+
+#[derive(Clone)]
 pub struct ApiState {
     database: Database,
     engine: Arc<DeploymentEngine>,
@@ -73,13 +85,35 @@ pub struct ApiState {
     auth_limiter: Arc<RateLimiter>,
     second_factor_limiter: Arc<RateLimiter>,
     secret_key: SecretKey,
-    origin: Arc<str>,
-    host: Arc<str>,
+    entrance: Entrance,
+    local_host: Arc<str>,
     github_registration: Arc<PendingRegistration>,
     proxy_port: u16,
 }
 
 impl ApiState {
+    #[must_use]
+    pub fn for_visitors(&self) -> Self {
+        Self {
+            entrance: Entrance::Public,
+            ..self.clone()
+        }
+    }
+
+    async fn panel_address(&self) -> Result<Option<PanelAddress>, ApiError> {
+        Ok(match &self.entrance {
+            Entrance::Local(address) => Some(address.clone()),
+            Entrance::Public => self
+                .engine
+                .panel_authority()
+                .await?
+                .map(|host| PanelAddress {
+                    origin: format!("https://{host}"),
+                    host,
+                }),
+        })
+    }
+
     pub fn new(
         database: Database,
         engine: Arc<DeploymentEngine>,
@@ -101,8 +135,11 @@ impl ApiState {
                 SECOND_FACTOR_WINDOW,
             )),
             secret_key,
-            origin: public_url.origin().ascii_serialization().into(),
-            host: public_url.authority().into(),
+            local_host: public_url.authority().into(),
+            entrance: Entrance::Local(PanelAddress {
+                host: public_url.authority().to_owned(),
+                origin: public_url.origin().ascii_serialization(),
+            }),
             github_registration: Arc::default(),
             proxy_port,
         })
@@ -142,6 +179,7 @@ pub fn router(state: ApiState) -> Router {
             "/server/domain",
             put(domains::set_server_domain).delete(domains::remove_server_domain),
         )
+        .route("/server/panel", put(domains::set_panel_visibility))
         .route("/apps/{id}/status", get(applications::status))
         .route("/apps/{id}/services", get(applications::services))
         .route("/apps/{id}/metrics", get(applications::metrics))
@@ -226,6 +264,15 @@ pub fn router(state: ApiState) -> Router {
         .fold(router, |router, (name, value)| {
             router.layer(SetResponseHeaderLayer::if_not_present(name, value))
         })
+}
+
+pub fn public_router(state: &ApiState) -> Router {
+    router(state.for_visitors())
+        .layer(SetResponseHeaderLayer::overriding(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        ))
+        .layer(from_fn(guard::identify_visitor))
 }
 
 async fn health(State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {

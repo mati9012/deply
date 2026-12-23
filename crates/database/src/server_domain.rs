@@ -102,6 +102,53 @@ impl Database {
         Ok(())
     }
 
+    pub async fn set_panel_visibility(
+        &self,
+        is_public: bool,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), DatabaseError> {
+        let mut transaction = self.pool.begin().await?;
+        let has_two_factor: bool = sqlx::query_scalar(
+            "SELECT sealed_two_factor_secret IS NOT NULL FROM users WHERE id = $1 FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if is_public && !has_two_factor {
+            return Err(DatabaseError::TwoFactorMissing);
+        }
+        let server: ServerDomain =
+            sqlx::query_scalar("UPDATE server_domain SET is_panel_public = $1 RETURNING hostname")
+                .bind(is_public)
+                .fetch_one(&mut *transaction)
+                .await?;
+        let is_taken: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT FROM domains WHERE hostname = $1)")
+                .bind(server.panel_hostname())
+                .fetch_one(&mut *transaction)
+                .await?;
+        if is_public && is_taken {
+            return Err(DatabaseError::AlreadyExists);
+        }
+        insert_audit(
+            &mut *transaction,
+            AuditEntry {
+                user_id: Some(user_id),
+                action: if is_public {
+                    "panel.publish"
+                } else {
+                    "panel.unpublish"
+                },
+                resource: server.hostname().as_str(),
+                ip,
+                result: AuditResult::Success,
+            },
+        )
+        .await?;
+        Ok(transaction.commit().await?)
+    }
+
     pub async fn set_visibility(
         &self,
         id: ApplicationId,
