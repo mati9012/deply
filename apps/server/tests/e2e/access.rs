@@ -64,7 +64,7 @@ async fn owner_account_is_created_once_and_only_with_a_valid_code() -> Result<()
     let owner = stack.register().await?;
     assert_eq!(
         owner.get(SESSION).await?,
-        json!({ "email": OWNER_EMAIL, "has_two_factor": false })
+        json!({ "email": OWNER_EMAIL, "has_two_factor": false, "is_owner": true })
     );
     let mut output = Vec::new();
     issue_setup_code(stack.config()?, &mut output).await?;
