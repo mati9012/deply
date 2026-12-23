@@ -178,6 +178,14 @@ export interface Database extends DatabaseSummary {
   backups: Backup[];
 }
 
+export interface ApplicationBackups {
+  volumes: string[];
+  skipped: string[];
+  is_restoring: boolean;
+  is_restore_failed: boolean;
+  backups: Backup[];
+}
+
 export interface Stage {
   status: DeploymentStatus;
   started_at: string;
@@ -218,10 +226,14 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 export const SIGNED_OUT_EVENT = "deply:signed-out";
 
+const API = "/api/v1";
+
+export const downloadUrl = (path: string) => `${API}${path}`;
+
 export async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, {
+    response = await fetch(`${API}${path}`, {
       method,
       ...(body === undefined
         ? {}

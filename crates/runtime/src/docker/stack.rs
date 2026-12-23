@@ -46,7 +46,7 @@ impl DockerRuntime {
         self.resource_name(&format!("stack-{id}"))
     }
 
-    fn volume_name(&self, id: ApplicationId, volume: &str) -> String {
+    pub(super) fn volume_name(&self, id: ApplicationId, volume: &str) -> String {
         self.resource_name(&format!("volume-{id}-{volume}"))
     }
 

@@ -13,7 +13,8 @@ use tokio::{
 };
 
 use crate::{
-    ControlError, DeploymentEngine, EnvironmentError, Event, POLL_INTERVAL, backups::BackupError,
+    ControlError, DeploymentEngine, EnvironmentError, Event, POLL_INTERVAL,
+    backups::{BackupError, FAILURE_DELAY},
 };
 
 const IMAGE: &str =
@@ -21,7 +22,6 @@ const IMAGE: &str =
 const DATA_DIRECTORY: &str = "/var/lib/postgresql/data";
 const START_DEADLINE: Duration = Duration::from_secs(60);
 const START_INTERVAL: Duration = Duration::from_millis(500);
-const FAILURE_DELAY: Duration = Duration::from_secs(10);
 const PSQL: [&str; 8] = [
     "psql",
     "--username=postgres",

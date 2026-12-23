@@ -26,12 +26,13 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 - Jedna domena serwera: każda nowa aplikacja dostaje własny adres HTTPS, na przykład `app.example.com`
 - Własne domeny ze sprawdzaniem DNS i automatycznymi certyfikatami HTTPS
 - Bazy PostgreSQL w prywatnych sieciach, z codziennymi szyfrowanymi kopiami i przywracaniem
+- Kopie danych aplikacji Compose na żądanie, z przywracaniem i pobieraniem
 - CPU i pamięć każdej aplikacji i bazy z ostatniej godziny oraz zużycie serwera
 - Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie
 
 ## Czego jeszcze nie ma
 
-Webhooki, usuwanie aplikacji i baz danych, kopie poza serwerem oraz installer.
+Webhooki, usuwanie aplikacji i baz danych, automatyczne kopie poza serwerem oraz installer.
 
 ## Uruchomienie lokalne
 

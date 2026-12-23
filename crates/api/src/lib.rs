@@ -1,5 +1,6 @@
 mod applications;
 mod auth;
+mod backups;
 mod cookie;
 mod databases;
 mod deployments;
@@ -146,6 +147,22 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/databases/{id}/backups/{backup_id}/restore",
             post(databases::restore),
+        )
+        .route(
+            "/databases/{id}/backups/{backup_id}/download",
+            get(backups::download_database),
+        )
+        .route(
+            "/apps/{id}/backups",
+            get(backups::list).post(backups::create),
+        )
+        .route(
+            "/apps/{id}/backups/{backup_id}/restore",
+            post(backups::restore),
+        )
+        .route(
+            "/apps/{id}/backups/{backup_id}/download",
+            get(backups::download),
         )
         .route("/apps/{id}/deploy", post(deployments::create))
         .route("/apps/{id}/deployments", get(deployments::list))

@@ -12,7 +12,9 @@ use deply_core::{
     ApplicationId, ApplicationSource, CommitSha, DeploymentId, Failure, RepositoryName, ServiceName,
 };
 use deply_database::{ApplicationRecord, DatabaseError, LiveApplication};
-use deply_runtime::{BuildSource, FileKind, ServiceState, StackService};
+use deply_runtime::{
+    BuildSource, FILES_VOLUME, FileKind, NAMED_VOLUMES, ServiceState, StackService,
+};
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, sleep};
 
@@ -140,6 +142,34 @@ fn repository_paths(stack: &Stack) -> Vec<String> {
         })
         .collect();
     paths.into_iter().collect()
+}
+
+#[derive(Default)]
+pub struct DataVolumes {
+    pub saved: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+impl DataVolumes {
+    pub(crate) fn of(stack: &Stack) -> Self {
+        let mut saved = BTreeSet::new();
+        let mut skipped = BTreeSet::new();
+        let mounts = stack.services.iter().flat_map(|service| &service.mounts);
+        for mount in mounts.filter(|mount| mount.holds_data) {
+            match &mount.source {
+                MountSource::Volume(volume) => {
+                    saved.insert(format!("{NAMED_VOLUMES}{}", volume.name))
+                }
+                MountSource::Repository(_) => saved.insert(FILES_VOLUME.to_owned()),
+                MountSource::SharedVolume(name) => skipped.insert(name.clone()),
+                MountSource::Server(path) => skipped.insert(path.clone()),
+            };
+        }
+        Self {
+            saved: saved.into_iter().collect(),
+            skipped: skipped.into_iter().collect(),
+        }
+    }
 }
 
 pub fn data_services(stack: &Stack) -> Vec<String> {
@@ -552,18 +582,29 @@ impl DeploymentEngine {
             Err(DatabaseError::NotDeployed) => return Ok(()),
             live => live?,
         };
-        if let Some(compose) = &live.compose {
-            let log = DeploymentLog::open(self.database.clone(), self.events.clone(), failed);
-            let placed = self
-                .place_released_files(id, failed, &Release::read(compose)?, &log)
-                .await;
-            log.close().await;
-            if let Err(failure) = placed {
-                tracing::error!(deployment = %failed, ?failure, "files of the live version were not restored");
-            }
-        }
+        self.place_live_files(&live, failed).await?;
         if live.compose.is_some() && !live.application.is_stopped {
             self.launch(&live, true).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn place_live_files(
+        &self,
+        live: &LiveApplication,
+        deployment_id: DeploymentId,
+    ) -> Result<(), Failure> {
+        let Some(compose) = &live.compose else {
+            return Ok(());
+        };
+        let release = Release::read(compose)?;
+        let log = DeploymentLog::open(self.database.clone(), self.events.clone(), deployment_id);
+        let placed = self
+            .place_released_files(live.application.id, deployment_id, &release, &log)
+            .await;
+        log.close().await;
+        if let Err(failure) = placed {
+            tracing::error!(deployment = %deployment_id, ?failure, "files of the live version were not restored");
         }
         Ok(())
     }

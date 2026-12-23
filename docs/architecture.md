@@ -113,6 +113,14 @@ One worker prepares databases, makes backups and restores them. Its tasks are ro
 
 Restoring first checks the whole file and loads it into a new database next to the current one. Then Deply disconnects the applications, backs up the current data and swaps the two databases in one transaction. If anything fails earlier, the current data stays in place.
 
+## Application data
+
+The owner can back up the data of a Compose application on demand. Deply pauses every container that uses its volumes, so all of them are copied at the same moment, writes them as one `tar` archive encrypted like the database backups, and resumes the containers. A backup contains the named volumes of the application and the files it keeps next to the Compose file. Shared volumes and folders of the server are not included, because other programs may use them. The panel lists what is left out. A backup is not started when the disk has less free space than the data takes.
+
+Restoring checks the whole file, stops the application, backs up the current data, replaces the contents of the volumes and starts the application again. If the archive cannot be unpacked, the current data is put back. The steps are saved in PostgreSQL: after a crash Deply finishes the restore before it starts the application or a new deployment, and it resumes containers that were left paused.
+
+The owner can download any backup. Deply decrypts it on the way, so the file opens without Deply: `pg_restore` reads the database backups and `tar` the application backups.
+
 ## Live events
 
 `/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.

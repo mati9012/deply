@@ -103,7 +103,7 @@ export const en = {
   },
   failedAt: (moment: string) => `Failed ${moment}`,
   application: {
-    tabs: { overview: "Overview", deployments: "Deployments", logs: "Logs", environment: "Environment", domains: "Domains", settings: "Settings" },
+    tabs: { overview: "Overview", deployments: "Deployments", logs: "Logs", environment: "Environment", domains: "Domains", backups: "Backups", settings: "Settings" },
     navigation: "Application",
     start: "Start",
     stop: "Stop",
@@ -332,6 +332,9 @@ export const en = {
     inProgress: "In progress",
     failed: "Failed",
     restore: "Restore",
+    download: "Download",
+    downloadFrom: (moment: string) => `Download backup from ${moment}`,
+    downloadHint: "A downloaded backup is not encrypted, so keep it in a safe place.",
     restoreFrom: (moment: string) => `Restore backup from ${moment}`,
     restoreTitle: (moment: string) => `Restore the backup from ${moment}?`,
     explanation:
@@ -342,6 +345,17 @@ export const en = {
     used: (used: string, available: string) => `${used} used, ${available} GB free on the server`,
     usedPercent: (percent: string) => `${percent} of available storage used`,
     volume: "Data lives on a volume that survives restarts, new versions and rollbacks.",
+  },
+  backups: {
+    contents: (volumes: string) => `A backup contains: ${volumes}.`,
+    files: "files kept next to the Compose file",
+    pause: "The application is paused while its data is copied. The last 7 backups are kept.",
+    nothing: "The live version keeps no data in volumes, so there is nothing to back up.",
+    skipped: (sources: string) =>
+      `Not included, because they may belong to other programs: ${sources}.`,
+    restoring: "The backup is being restored. The application starts again when it is done.",
+    explanation:
+      "The data of the application goes back to that moment. The current data is backed up first, so you can return to it. The application is stopped until this is done.",
   },
   domains: {
     title: "Domains",
@@ -548,6 +562,8 @@ export const en = {
     hint: "The log shows what happened last.",
   } as Explanation,
   errors: {
+    application_busy: "The data of this application is being backed up or restored. Try again shortly.",
+    nothing_to_back_up: "This application keeps no data in volumes.",
     unreachable: "Deply is not responding. Check your connection.",
     invalid_credentials: "The email or password is wrong.",
     invalid_setup_code:

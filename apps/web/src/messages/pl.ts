@@ -100,7 +100,7 @@ export const pl: Messages = {
   },
   failedAt: (moment) => `Nieudane, ${moment}`,
   application: {
-    tabs: { overview: "Przegląd", deployments: "Wdrożenia", logs: "Logi", environment: "Środowisko", domains: "Domeny", settings: "Ustawienia" },
+    tabs: { overview: "Przegląd", deployments: "Wdrożenia", logs: "Logi", environment: "Środowisko", domains: "Domeny", backups: "Kopie", settings: "Ustawienia" },
     navigation: "Aplikacja",
     start: "Uruchom",
     stop: "Zatrzymaj",
@@ -331,6 +331,9 @@ export const pl: Messages = {
     inProgress: "W toku",
     failed: "Błąd",
     restore: "Przywróć",
+    download: "Pobierz",
+    downloadFrom: (moment) => `Pobierz kopię: ${moment}`,
+    downloadHint: "Pobrana kopia nie jest zaszyfrowana, więc trzymaj ją w bezpiecznym miejscu.",
     restoreFrom: (moment) => `Przywróć kopię: ${moment}`,
     restoreTitle: (moment) => `Przywrócić kopię: ${moment}?`,
     explanation:
@@ -341,6 +344,16 @@ export const pl: Messages = {
     used: (used, available) => `Zajęte ${used}, na serwerze wolne ${available} GB`,
     usedPercent: (percent) => `Zajęte ${percent} dostępnego miejsca`,
     volume: "Dane są na wolumenie, który przetrwa restarty, nowe wersje i przywracanie wersji.",
+  },
+  backups: {
+    contents: (volumes) => `Kopia zawiera: ${volumes}.`,
+    files: "pliki zapisane obok pliku Compose",
+    pause: "Na czas kopiowania danych aplikacja jest wstrzymana. Przechowujemy 7 ostatnich kopii.",
+    nothing: "Działająca wersja nie zapisuje danych na wolumenach, więc nie ma czego kopiować.",
+    skipped: (sources) => `Poza kopią, bo mogą należeć do innych programów: ${sources}.`,
+    restoring: "Trwa przywracanie kopii. Potem aplikacja uruchomi się ponownie.",
+    explanation:
+      "Dane aplikacji wrócą do tego momentu. Najpierw powstanie kopia obecnych danych, więc możesz do nich wrócić. Do końca przywracania aplikacja jest zatrzymana.",
   },
   domains: {
     title: "Domeny",
@@ -546,6 +559,8 @@ export const pl: Messages = {
     hint: "Log pokazuje, co stało się na końcu.",
   },
   errors: {
+    application_busy: "Trwa kopiowanie lub przywracanie danych tej aplikacji. Spróbuj za chwilę.",
+    nothing_to_back_up: "Ta aplikacja nie zapisuje danych na wolumenach.",
     unreachable: "Deply nie odpowiada. Sprawdź połączenie.",
     invalid_credentials: "E-mail lub hasło są nieprawidłowe.",
     invalid_setup_code:
