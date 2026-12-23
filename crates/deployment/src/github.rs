@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use deply_core::{Failure, RegistrationCode, RepositoryName, UserId};
-use deply_database::{DatabaseError, GitHubConnection};
+use deply_database::{ApplicationRecord, DatabaseError, GitHubConnection};
 use deply_git::{AccessToken, AppKey, GitHubAppError, Repository};
 use deply_secrets::SealingFailed;
 
@@ -46,17 +46,27 @@ impl DeploymentEngine {
         Ok(connection)
     }
 
-    pub async fn github_repositories(&self) -> Result<Vec<Repository>, GitHubConnectionError> {
-        let key = self.app_key().await?.ok_or(DatabaseError::NotFound)?;
+    pub async fn github_repositories(
+        &self,
+        user_id: UserId,
+    ) -> Result<Vec<Repository>, GitHubConnectionError> {
+        let key = self
+            .app_key(user_id)
+            .await?
+            .ok_or(DatabaseError::NotFound)?;
         Ok(self.github.list_repositories(&key).await?)
     }
 
     pub(crate) async fn open_repository(
         &self,
+        application: &ApplicationRecord,
         repository: &RepositoryName,
     ) -> Result<Option<AccessToken>, Failure> {
+        let Some(user_id) = application.github_user_id else {
+            return Ok(None);
+        };
         let opened = async {
-            match self.app_key().await? {
+            match self.app_key(user_id).await? {
                 Some(key) => Ok(self.github.open_repository(&key, repository).await?),
                 None => Ok(None),
             }
@@ -79,8 +89,8 @@ impl DeploymentEngine {
         }
     }
 
-    async fn app_key(&self) -> Result<Option<AppKey>, GitHubConnectionError> {
-        let Some(connection) = self.database.find_github_connection().await? else {
+    async fn app_key(&self, user_id: UserId) -> Result<Option<AppKey>, GitHubConnectionError> {
+        let Some(connection) = self.database.find_github_connection(user_id).await? else {
             return Ok(None);
         };
         let private_key = self

@@ -48,6 +48,7 @@ Screeny pokazują prawdziwy panel z przykładowymi danymi. Odtworzysz je polecen
 
 - Rootless Docker, buildy w jednorazowych kontenerach bez uprawnień, z limitem CPU, pamięci i czasu
 - Panel domyślnie prywatny; publiczny może być tylko z logowaniem dwuskładnikowym
+- Konta dla zaufanych osób, z wymaganym logowaniem dwuskładnikowym i własnym połączeniem z GitHubem
 - Firewall, który odcina aplikacje od sieci prywatnych i metadanych chmury
 - Audit log i wydania sprawdzane względem procesu, który je zbudował
 
@@ -74,8 +75,21 @@ sudo -iu deply bash -c 'set -a; . ~/deply/.env; ~/.local/bin/deply setup'
 | Polecenie | Do czego służy |
 | --- | --- |
 | `setup` | Nowy kod startowy dla serwera bez właściciela |
-| `reset-password` | Nowe hasło, gdy nie pamiętasz swojego |
-| `reset-two-factor` | Wyłącza logowanie dwuskładnikowe po zgubieniu telefonu i ukrywa panel |
+| `reset-password` | Nowe hasło właściciela, gdy go nie pamięta |
+| `reset-two-factor` | Wyłącza logowanie dwuskładnikowe właściciela po zgubieniu telefonu i ukrywa panel |
+
+## Konta
+
+Właściciel może wpuścić do panelu inne osoby na ekranie **Konta**. Wybierasz e-mail i pierwsze hasło i sam je przekazujesz. Zanim panel cokolwiek pokaże, ta osoba musi włączyć logowanie dwuskładnikowe.
+
+| | Właściciel | Inne konta |
+| --- | --- | --- |
+| Aplikacje, sekrety, bazy, kopie, rejestry | Wszystko | Wszystko |
+| GitHub | Własne połączenie | Własne połączenie, nigdy to właściciela |
+| Pliki Compose, które proszą o dostęp do serwera | Tak | Nie |
+| Konta, domena serwera, publiczny panel | Tak | Nie |
+
+Po usunięciu konta osoba od razu traci dostęp, a jej aplikacje działają dalej. Gdy zgubi telefon albo hasło, usuń konto i załóż je ponownie.
 
 ## Zanim użyjesz na produkcji
 
@@ -90,7 +104,7 @@ Deply to młody projekt z jednym opiekunem, więc przygotuj się na dzień, w kt
 - **Ukryj niedokończone aplikacje.** Przy ustawionej domenie serwera nowe aplikacje są publiczne od razu po wdrożeniu.
 - **Obserwuj aplikacje z zewnątrz.** Deply pokazuje ich stan w panelu, ale nie wysyła alarmów, więc skieruj na ich adresy zewnętrzny monitoring.
 
-Deply działa na jednym serwerze i ma jedno konto właściciela. Nie ma zespołów, automatycznych kopii poza serwerem ani alarmów. Wszystkie znane ograniczenia są w opisie [bezpieczeństwa](SECURITY.pl.md#znane-ograniczenia).
+Deply działa na jednym serwerze. Każde konto widzi wszystkie aplikacje: nie ma uprawnień do pojedynczych projektów, automatycznych kopii poza serwerem ani alarmów. Wszystkie znane ograniczenia są w opisie [bezpieczeństwa](SECURITY.pl.md#znane-ograniczenia).
 
 ## Uruchomienie lokalne
 

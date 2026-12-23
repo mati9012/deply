@@ -4,12 +4,15 @@ use std::{
 };
 
 use axum::{
+    Extension,
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, Method, header},
     middleware::Next,
     response::Response,
 };
 use deply_auth::hash_token;
+use deply_core::ApplicationId;
+use deply_database::SessionRecord;
 
 use crate::{ApiState, cookie, error::ApiError};
 
@@ -29,6 +32,42 @@ pub async fn require_session(
         .ok_or(ApiError::Unauthenticated)?;
     request.extensions_mut().insert(session);
     Ok(next.run(request).await)
+}
+
+pub async fn require_member_two_factor(
+    Extension(session): Extension<SessionRecord>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    if session.is_owner || session.has_two_factor {
+        Ok(next.run(request).await)
+    } else {
+        Err(ApiError::TwoFactorRequired)
+    }
+}
+
+pub async fn require_owner(
+    Extension(session): Extension<SessionRecord>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    if session.is_owner {
+        Ok(next.run(request).await)
+    } else {
+        Err(ApiError::OwnerRequired)
+    }
+}
+
+pub async fn require_control(
+    state: &ApiState,
+    session: &SessionRecord,
+    id: ApplicationId,
+) -> Result<(), ApiError> {
+    if session.is_owner || !state.engine.has_server_access(id).await? {
+        Ok(())
+    } else {
+        Err(ApiError::ServerAccessProtected)
+    }
 }
 
 pub async fn limit_attempts(

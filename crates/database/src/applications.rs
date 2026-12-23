@@ -55,9 +55,11 @@ impl Database {
         sqlx::query(
             "INSERT INTO applications
              (id, project_id, name, repository, branch, port, health_path, memory_mb, cpu_millis,
-              source, compose_file, main_service, addresses, is_public)
+              source, compose_file, main_service, addresses, is_public,
+              github_user_id, is_owner_controlled)
              SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                    $14 AND EXISTS (SELECT FROM server_domain)",
+                    $14 AND EXISTS (SELECT FROM server_domain),
+                    $15, EXISTS (SELECT FROM users WHERE id = $15 AND role = 'owner')",
         )
         .bind(id)
         .bind(application.project_id)
@@ -73,6 +75,7 @@ impl Database {
         .bind(&application.settings.main_service)
         .bind(Json(&application.settings.addresses))
         .bind(application.is_public)
+        .bind(user_id)
         .execute(&mut *transaction)
         .await?;
         assign_addresses(&mut transaction, id).await?;
@@ -104,7 +107,17 @@ impl Database {
              SET repository = $2, branch = $3, port = $4, health_path = $5,
                  memory_mb = $6, cpu_millis = $7,
                  source = $8, compose_file = $9, main_service = $10,
-                 addresses = $11
+                 addresses = $11,
+                 github_user_id = CASE
+                     WHEN repository = $2 THEN coalesce(github_user_id, $12) ELSE $12
+                 END,
+                 is_owner_controlled = CASE
+                     WHEN EXISTS (SELECT FROM users WHERE id = $12 AND role = 'owner')
+                         THEN repository <> $2 OR coalesce(github_user_id, $12) = $12
+                     ELSE is_owner_controlled AND repository = $2 AND branch = $3 AND source = $8
+                         AND compose_file IS NOT DISTINCT FROM $9
+                         AND main_service IS NOT DISTINCT FROM $10
+                 END
              WHERE id = $1",
         )
         .bind(id)
@@ -118,6 +131,7 @@ impl Database {
         .bind(&settings.compose_file)
         .bind(&settings.main_service)
         .bind(Json(&settings.addresses))
+        .bind(user_id)
         .execute(&mut *lock.transaction)
         .await?;
         assign_addresses(&mut lock.transaction, id).await?;

@@ -298,7 +298,7 @@ impl DeploymentEngine {
                 log.write(&format!("Restoring {}.", deployment.version))
                     .await;
                 if let Some(compose) = &version.compose {
-                    self.place_released_files(application.id, id, &Release::read(compose)?, log)
+                    self.place_released_files(&application, id, &Release::read(compose)?, log)
                         .await?;
                 }
                 self.advance(&application, id, Preparing, Starting).await?;
@@ -385,7 +385,9 @@ impl DeploymentEngine {
         id: DeploymentId,
         log: &DeploymentLog,
     ) -> Result<BuiltVersion, Failure> {
-        let token = self.open_repository(&application.repository).await?;
+        let token = self
+            .open_repository(application, &application.repository)
+            .await?;
         let built = self.build_with(application, id, token.as_ref(), log).await;
         if let Some(token) = &token {
             self.github.revoke(token).await;

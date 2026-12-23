@@ -74,7 +74,7 @@ pub async fn register(
     Ok((
         StatusCode::CREATED,
         set_cookie(cookie::store(&token))?,
-        Json(describe(&session.email, session.has_two_factor)),
+        Json(describe(&session)),
     ))
 }
 
@@ -108,8 +108,13 @@ pub async fn login(
             },
         )
         .await?;
-    let session = describe(&login.email, login.sealed_two_factor_secret.is_some());
-    Ok((set_cookie(cookie::store(&token))?, Json(session)))
+    let session = SessionRecord {
+        user_id: login.user_id,
+        has_two_factor: login.sealed_two_factor_secret.is_some(),
+        is_owner: login.is_owner,
+        email: login.email,
+    };
+    Ok((set_cookie(cookie::store(&token))?, Json(describe(&session))))
 }
 
 pub async fn logout(
@@ -152,14 +157,18 @@ pub async fn change_password(
 }
 
 pub async fn session(Extension(session): Extension<SessionRecord>) -> Json<Value> {
-    Json(describe(&session.email, session.has_two_factor))
+    Json(describe(&session))
 }
 
-fn describe(email: &str, has_two_factor: bool) -> Value {
-    json!({ "email": email, "has_two_factor": has_two_factor })
+fn describe(session: &SessionRecord) -> Value {
+    json!({
+        "email": session.email,
+        "has_two_factor": session.has_two_factor,
+        "is_owner": session.is_owner,
+    })
 }
 
-fn normalize_email(email: &str) -> String {
+pub fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
 

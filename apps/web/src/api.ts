@@ -14,6 +14,15 @@ export type DeploymentStatus =
 export interface Session {
   email: string;
   has_two_factor: boolean;
+  is_owner: boolean;
+}
+
+export interface AccountSummary {
+  id: string;
+  email: string;
+  is_owner: boolean;
+  has_two_factor: boolean;
+  created_at: string;
 }
 
 export interface Project {

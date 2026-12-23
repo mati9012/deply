@@ -16,12 +16,15 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | --- | --- |
 | Przejęcie świeżego serwera | Rejestracja wymaga 60-bitowego kodu utworzonego na serwerze. Kod działa raz, przez 10 minut i 5 prób. API słucha tylko na adresie loopback. |
 | Kradzież i zgadywanie haseł | Argon2id, 10 prób na minutę z adresu, ta sama praca dla nieznanych adresów e-mail. Zmiana hasła wymaga obecnego hasła, a przy logowaniu dwuskładnikowym także kodu, i kończy wszystkie inne sesje. `deply reset-password` działa tylko na serwerze |
-| Logowanie skradzionym hasłem | Opcjonalne logowanie dwuskładnikowe z kodami z aplikacji uwierzytelniającej. Kod działa raz, całe konto ma 10 prób na 15 minut, a włączenie kończy pozostałe sesje |
+| Logowanie skradzionym hasłem | Opcjonalne logowanie dwuskładnikowe z kodami z aplikacji uwierzytelniającej. Kod działa raz, każde konto ma 10 prób na 15 minut, a włączenie kończy pozostałe sesje |
 | Kradzież sesji | Losowe 256-bitowe tokeny zapisane jako SHA-256, ciasteczka `__Host-` z `HttpOnly`, `Secure` i `SameSite=Strict`, limit 24 godzin bezczynności i 7 dni łącznie |
 | CSRF i DNS rebinding | Sprawdzanie nagłówków `Origin`, `Sec-Fetch-Site` i `Host` |
 | SSRF | Repozytoria tylko w postaci `owner/name` na github.com. Przekierowania nie są śledzone. |
 | Dostęp do prywatnych repozytoriów | Prywatna GitHub App właściciela z samym odczytem wybranych repozytoriów. Jej klucz jest szyfrowany tak jak sekrety aplikacji. Każdy build dostaje token do jednego repozytorium, wysyłany tylko do github.com, ukryty w logu i unieważniany po buildzie. |
 | Kradzież haseł do rejestrów | Szyfrowane jak sekrety aplikacji, API nigdy ich nie zwraca. Każde trafia tylko do swojego rejestru, a kroki `RUN` w buildzie ich nie widzą. |
+| Konto, które nie jest właścicielem | Zakłada je właściciel swoim hasłem i kodem. Dopóki konto nie włączy logowania dwuskładnikowego, API odpowiada mu tylko na żądania o nim samym. Nie może wyłączyć logowania dwuskładnikowego, zarządzać kontami ani zmieniać domeny serwera i publicznego panelu |
+| GitHub innego konta | Każde połączenie należy do jednego konta. Repozytorium jest czytane połączeniem konta, które je wybrało, a wybór innego repozytorium zmienia to konto. Usunięcie konta kasuje jego połączenie, a jego aplikacje czytają tylko publiczne repozytoria, dopóki ktoś nie zapisze ich ustawień |
+| Przejęcie serwera z innego konta | Aplikacja dostaje dostęp do serwera tylko wtedy, gdy jej repozytorium wybrał właściciel i żadne inne konto nie zmieniło potem jej źródła ani zmiennych. Deply sprawdza to przed każdym startem. Inne konta nie mogą zmieniać źródła i zmiennych aplikacji, która ma taki dostęp |
 | Podrobione połączenie z GitHubem | Losowa jednorazowa wartość, ważna godzinę, wiąże odpowiedź GitHuba z żądaniem z panelu |
 | Błędy w pliku Compose | O tym, co wolno plikowi, decyduje właściciel, więc nie jest to granica: patrz ograniczenia niżej. Bez dodatkowych ustawień usługa dostaje krótką listę uprawnień i `no-new-privileges`. Ścieżki nie wychodzą poza repozytorium, porty nie są publikowane, a log wymienia każdą usługę, która dostaje pełną kontrolę nad serwerem. Proxy nie jest w sieci z nazwami usług, więc usługa nie przejmie ruchu innej aplikacji samą nazwą. |
 | Wrogi Dockerfile | Jednorazowy rootless BuildKit w osobnej sieci, bez socketu Dockera, ścieżek hosta i sekretów serwera, z limitem 2 GB pamięci, najwyżej 2 CPU, 1024 procesów i 15 minut |
@@ -52,6 +55,7 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Dockerfile każdej aplikacji może zacząć się od dowolnego prywatnego obrazu, który da się odczytać zapisanymi danymi logowania.
 - Wartości z `configs` i `secrets` są zapisywane w kontenerze i zostają w nim do jego usunięcia.
 - Kopie wolumenów z pliku Compose powstają tylko na żądanie. Wolumeny nie mają limitu rozmiaru i zostają na serwerze po usunięciu usługi z pliku. Znikają razem z usuniętą aplikacją.
+- Każde konto widzi i może zmieniać wszystkie aplikacje, bazy, kopie i dane logowania do rejestrów, a sekret odczyta, wdrażając kod, który go wypisze. Zakładaj konta tylko osobom, którym ufasz w tym wszystkim.
 - Usunięcie aplikacji lub bazy kasuje z serwera także jej kopie. Tego nie da się cofnąć. Zostają wolumeny współdzielone i foldery serwera, których używał plik Compose.
 - Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.
 - Build nie ma własnego limitu miejsca. Buildy i pobieranie obrazów zatrzymują się, gdy na serwerze zostaje mniej niż 2 GB wolnego miejsca.

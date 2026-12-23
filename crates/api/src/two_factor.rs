@@ -1,6 +1,6 @@
 use std::{
     fmt::Write,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
 };
 
 use axum::{
@@ -18,7 +18,6 @@ use url::Url;
 
 use crate::{ApiState, auth::record_rejection, cookie, error::ApiError, extract::JsonBody};
 
-const WHOLE_ACCOUNT: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 const ISSUER: &str = "Deply";
 
 #[derive(Deserialize)]
@@ -107,6 +106,9 @@ pub async fn disable(
     Extension(session): Extension<SessionRecord>,
     JsonBody(request): JsonBody<RemovalRequest>,
 ) -> Result<StatusCode, ApiError> {
+    if !session.is_owner {
+        return Err(ApiError::TwoFactorRequired);
+    }
     let login = require_password(&state, &session, request.password, address.ip()).await?;
     require_second_factor(&state, &login, Some(&request.code), address.ip()).await?;
     state
@@ -126,7 +128,10 @@ pub async fn require_second_factor(
         return Ok(());
     };
     let code = code.ok_or(ApiError::SecondFactorRequired)?;
-    if !state.second_factor_limiter.try_acquire(WHOLE_ACCOUNT) {
+    if !state
+        .second_factor_limiter
+        .try_acquire(IpAddr::from(login.user_id.0.into_bytes()))
+    {
         return Err(ApiError::TooManySecondFactors);
     }
     if let Some(step) = matching_step(state, login.user_id, sealed, code)?

@@ -1,3 +1,4 @@
+mod accounts;
 mod application_backups;
 mod applications;
 mod audit;
@@ -33,10 +34,10 @@ pub use environment::StoredValue;
 pub use error::DatabaseError;
 pub use jobs::ClaimedJob;
 pub use records::{
-    ApplicationBackupRecord, ApplicationRecord, ApplicationRestoreRecord, ApplicationSettings,
-    BackupKind, BackupRecord, DatabaseRecord, DeploymentLogRecord, DeploymentRecord,
-    DeploymentStageRecord, DeploymentSummary, DomainRecord, EnvironmentEntry, GitHubConnection,
-    LiveApplication, LoginRecord, NewApplication, ProjectRecord, RegistryRecord,
+    AccountRecord, ApplicationBackupRecord, ApplicationRecord, ApplicationRestoreRecord,
+    ApplicationSettings, BackupKind, BackupRecord, DatabaseRecord, DeploymentLogRecord,
+    DeploymentRecord, DeploymentStageRecord, DeploymentSummary, DomainRecord, EnvironmentEntry,
+    GitHubConnection, LiveApplication, LoginRecord, NewApplication, ProjectRecord, RegistryRecord,
     ServerDomainRecord, SessionRecord,
 };
 pub use sessions::NewSession;

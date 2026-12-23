@@ -4,7 +4,8 @@ import { ApiError, SIGNED_OUT_EVENT, type Session, get } from "./api";
 import { Layout } from "./components/layout";
 import { ErrorNotice, Loading } from "./components/ui";
 import { LiveProvider } from "./live";
-import { Account } from "./screens/account";
+import { Account, RequiredTwoFactor } from "./screens/account";
+import { Accounts } from "./screens/accounts";
 import { ApplicationLayout } from "./screens/application";
 import { ApplicationBackupsScreen } from "./screens/application-backups";
 import { ApplicationDomains } from "./screens/application-domains";
@@ -64,6 +65,15 @@ export function App() {
       <Login onSignedIn={setSession} />
     );
   }
+  if (!session.is_owner && !session.has_two_factor) {
+    return (
+      <RequiredTwoFactor
+        session={session}
+        onChange={setSession}
+        onSignedOut={() => setSession("signed-out")}
+      />
+    );
+  }
   return (
     <LiveProvider>
       <Routes>
@@ -86,9 +96,12 @@ export function App() {
           <Route path="databases" element={<Databases />} />
           <Route path="databases/new" element={<CreateDatabase />} />
           <Route path="databases/:id" element={<DatabaseScreen />} />
-          <Route path="domains" element={<Domains />} />
+          <Route path="domains" element={<Domains isOwner={session.is_owner} />} />
           <Route path="github" element={<GitHub />} />
           <Route path="registries" element={<Registries />} />
+          {session.is_owner && (
+            <Route path="accounts" element={<Accounts session={session} />} />
+          )}
           <Route path="account" element={<Account session={session} onChange={setSession} />} />
           <Route path="*" element={<NotFound />} />
         </Route>

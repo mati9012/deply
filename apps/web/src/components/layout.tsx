@@ -10,6 +10,8 @@ import { ErrorNotice, Logo } from "./ui";
 const SERVER_REFRESH_MS = 10_000;
 
 const ICONS = {
+  accounts:
+    "M7 2.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM1.5 15.5c0-3 2.500-4.500 5.500-4.500s5.500 1.500 5.500 4.500M12 3a3 3 0 0 1 0 5.500M14 11.500c1.500.500 2.500 2 2.500 4",
   registries: "M2.5 5h13v10.5h-13zM2.5 5l2-2.5h9l2 2.5M7 8.5h4",
   overview: "M2.5 2.5h5v6h-5zM10.5 2.5h5v3h-5zM10.5 8.5h5v7h-5zM2.5 11.5h5v4h-5z",
   applications: "M9 2l6 3.5v7L9 16l-6-3.5v-7zM3 5.5L9 9l6-3.5M9 9v7",
@@ -71,6 +73,11 @@ export function Layout({ session, onSignedOut }: { session: Session; onSignedOut
             <NavigationItem to="/registries" icon={ICONS.registries}>
               {messages.nav.registries}
             </NavigationItem>
+            {session.is_owner && (
+              <NavigationItem to="/accounts" icon={ICONS.accounts}>
+                {messages.nav.accounts}
+              </NavigationItem>
+            )}
           </nav>
           <ServerCard />
           <div className="account">

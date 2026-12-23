@@ -1,3 +1,4 @@
+mod accounts;
 mod applications;
 mod auth;
 mod backups;
@@ -35,7 +36,7 @@ use tower_http::{set_header::SetResponseHeaderLayer, timeout::TimeoutLayer};
 use url::Url;
 
 use error::ApiError;
-use github::PendingRegistration;
+use github::PendingRegistrations;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -88,7 +89,7 @@ pub struct ApiState {
     secret_key: SecretKey,
     entrance: Entrance,
     local_host: Arc<str>,
-    github_registration: Arc<PendingRegistration>,
+    github_registration: Arc<PendingRegistrations>,
     proxy_port: u16,
 }
 
@@ -158,10 +159,22 @@ pub fn router(state: ApiState) -> Router {
         .route("/auth/two-factor/disable", post(two_factor::disable))
         .route("/auth/password", put(auth::change_password))
         .route_layer(from_fn_with_state(state.clone(), guard::limit_attempts));
-    let protected = Router::new()
-        .merge(account)
-        .route("/auth/logout", post(auth::logout))
-        .route("/auth/session", get(auth::session))
+    let owner = Router::new()
+        .route(
+            "/accounts",
+            post(accounts::create)
+                .layer(from_fn_with_state(state.clone(), guard::limit_attempts))
+                .get(accounts::list),
+        )
+        .route("/accounts/{id}", delete(accounts::remove))
+        .route(
+            "/server/domain",
+            put(domains::set_server_domain).delete(domains::remove_server_domain),
+        )
+        .route("/server/panel", put(domains::set_panel_visibility))
+        .route_layer(from_fn(guard::require_owner));
+    let shared = Router::new()
+        .merge(owner)
         .route("/projects", get(projects::list).post(projects::create))
         .route(
             "/projects/{id}/apps",
@@ -179,11 +192,6 @@ pub fn router(state: ApiState) -> Router {
             "/apps/{id}/deploy-on-push",
             put(applications::set_deploy_on_push),
         )
-        .route(
-            "/server/domain",
-            put(domains::set_server_domain).delete(domains::remove_server_domain),
-        )
-        .route("/server/panel", put(domains::set_panel_visibility))
         .route("/apps/{id}/status", get(applications::status))
         .route("/apps/{id}/services", get(applications::services))
         .route("/apps/{id}/metrics", get(applications::metrics))
@@ -251,6 +259,11 @@ pub fn router(state: ApiState) -> Router {
         .route("/registries/{id}", delete(registries::remove))
         .route("/server", get(server))
         .route("/ws", get(events::connect))
+        .route_layer(from_fn(guard::require_member_two_factor));
+    let protected = account
+        .route("/auth/logout", post(auth::logout))
+        .route("/auth/session", get(auth::session))
+        .merge(shared)
         .route_layer(from_fn_with_state(state.clone(), guard::require_session));
     let router = Router::new()
         .route("/health", get(health))
