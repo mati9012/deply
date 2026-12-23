@@ -49,6 +49,19 @@ impl DeploymentEngine {
         user_id: UserId,
         ip: IpAddr,
     ) -> Result<(), ControlError> {
+        let result = self.run_action(application_id, action, user_id, ip).await;
+        self.events
+            .publish(Event::ApplicationChanged { application_id });
+        result
+    }
+
+    async fn run_action(
+        &self,
+        application_id: ApplicationId,
+        action: ApplicationAction,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), ControlError> {
         let mut lock = self.database.lock_application(application_id).await?;
         let live = self.database.find_live_application(application_id).await?;
         match action {
@@ -61,8 +74,6 @@ impl DeploymentEngine {
         lock.set_stopped(matches!(action, ApplicationAction::Stop))
             .await?;
         lock.commit(action.audit_name(), user_id, ip).await?;
-        self.events
-            .publish(Event::ApplicationChanged { application_id });
         Ok(())
     }
 }

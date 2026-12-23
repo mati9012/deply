@@ -62,7 +62,12 @@ async fn crashing_application_keeps_the_stable_version() -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn unhealthy_application_keeps_the_stable_version() -> Result<()> {
     let dockerfile = website("unhealthy").replace("/www/health", "/www/other");
-    assert_stable_version_survives(&dockerfile, "health_check_failed", "Waiting for /health").await
+    assert_stable_version_survives(
+        &dockerfile,
+        "health_check_failed",
+        "answered /health with status 404",
+    )
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread")]

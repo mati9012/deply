@@ -189,7 +189,13 @@ export const pl: Messages = {
       },
     },
     mainService: "Główna usługa (opcjonalnie)",
-    mainServiceHint: "Dostanie adres. Pozostałe są prywatne.",
+    mainServiceHint: "Dostanie adres aplikacji.",
+    addresses: "Dodatkowe adresy",
+    addressesHint: "Usługi, których potrzebuje też przeglądarka, na przykład API.",
+    addressService: "Usługa z adresem",
+    addressPort: "Port usługi",
+    addAddress: "Dodaj adres",
+    removeAddress: "Usuń adres",
     composeFile: "Plik Compose (opcjonalnie)",
     composeFileHint: "Na przykład deploy/compose.yml",
     runtime: "Uruchamianie",
@@ -337,6 +343,9 @@ export const pl: Messages = {
     title: "Domeny",
     singular: "Domena",
     formHint: "Możesz dodać ją później",
+    service: "Usługa",
+    mainService: "Główna usługa",
+    opens: (service) => `Otwiera ${service}`,
     description: "Adresy Twoich aplikacji w internecie.",
     address: "Adres",
     terms: "Certyfikaty wydaje Let's Encrypt. Dodanie domeny oznacza zgodę na jego warunki.",
@@ -432,6 +441,10 @@ export const pl: Messages = {
     },
   },
   failures: {
+    files_unavailable: {
+      title: "Nie udało się przygotować plików z repozytorium",
+      hint: "Powód jest na końcu logu poniżej. Wdróż ponownie.",
+    },
     compose_not_found: {
       title: "Nie ma pliku Compose.",
       hint: "Dodaj compose.yml w głównym katalogu repozytorium albo wpisz jego ścieżkę w ustawieniach.",
@@ -469,8 +482,8 @@ export const pl: Messages = {
       hint: "Zwykle to chwilowe. Spróbuj ponownie za kilka minut.",
     },
     health_check_failed: {
-      title: "Aplikacja nie odpowiedziała na health check.",
-      hint: "Sprawdź, czy nasłuchuje na ustawionym porcie na wszystkich interfejsach i odpowiada na ścieżkę health checku statusem 200.",
+      title: "Aplikacja nie przeszła health checku.",
+      hint: "Sprawdź, czy nasłuchuje na ustawionym porcie na wszystkich interfejsach i czy ścieżka health checku istnieje. Jeśli aplikacja nie ma takiej strony, ustaw w ustawieniach ścieżkę /.",
     },
     image_too_large: {
       title: "Obraz jest za duży.",

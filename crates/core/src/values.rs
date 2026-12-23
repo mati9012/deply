@@ -1,6 +1,8 @@
-use std::fmt;
+use std::{collections::BTreeSet, fmt, num::NonZeroU16};
 
 use serde::{Deserialize, Serialize};
+
+const MAX_ADDRESSES: usize = 20;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("{0}")]
@@ -251,6 +253,57 @@ pub enum ApplicationSource {
     #[default]
     Dockerfile,
     Compose,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceAddress {
+    pub service: ServiceName,
+    pub port: NonZeroU16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<ServiceAddress>", into = "Vec<ServiceAddress>")]
+pub struct ServiceAddresses(Vec<ServiceAddress>);
+
+impl ServiceAddresses {
+    pub fn iter(&self) -> std::slice::Iter<'_, ServiceAddress> {
+        self.0.iter()
+    }
+
+    pub fn require(&self, service: &ServiceName) -> Result<(), InvalidValue> {
+        if self.iter().any(|address| address.service == *service) {
+            Ok(())
+        } else {
+            Err(InvalidValue(
+                "Give this service an address in the settings first.",
+            ))
+        }
+    }
+}
+
+impl TryFrom<Vec<ServiceAddress>> for ServiceAddresses {
+    type Error = InvalidValue;
+
+    fn try_from(addresses: Vec<ServiceAddress>) -> Result<Self, Self::Error> {
+        let names: BTreeSet<String> = addresses
+            .iter()
+            .map(|address| address.service.as_str().to_lowercase())
+            .collect();
+        if names.len() == addresses.len() && addresses.len() <= MAX_ADDRESSES {
+            Ok(Self(addresses))
+        } else {
+            Err(InvalidValue(
+                "List each service once, up to 20 services with an address.",
+            ))
+        }
+    }
+}
+
+impl From<ServiceAddresses> for Vec<ServiceAddress> {
+    fn from(addresses: ServiceAddresses) -> Self {
+        addresses.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,7 +1,8 @@
 mod build;
+mod files;
 mod stack;
 
-use std::{collections::HashMap, future::ready, pin::pin};
+use std::{collections::HashMap, future::ready, path::PathBuf, pin::pin};
 
 use async_trait::async_trait;
 use bollard::{
@@ -33,8 +34,9 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy};
 
 use crate::{
     ApplicationContainer, ApplicationLogLine, BuildSource, ContainerRuntime, ContainerState,
-    ContainerStatus, ContainerUsage, LogStream, RepositoryFile, RuntimeConfig, RuntimeError,
-    ServiceContainer, ServiceStatus, StackService, lines::readable_line, secrets::HiddenValues,
+    ContainerStatus, ContainerUsage, LogStream, PlacedFile, RepositoryFile, RuntimeConfig,
+    RuntimeError, ServiceContainer, ServiceStatus, StackService, lines::readable_line,
+    secrets::HiddenValues,
 };
 
 const REQUEST_TIMEOUT_SECONDS: u64 = 300;
@@ -62,6 +64,8 @@ pub struct DockerRuntime {
     docker: Docker,
     instance: String,
     allows_rootful_docker: bool,
+    is_rootless: bool,
+    socket: PathBuf,
     server_nano_cpus: i64,
 }
 
@@ -74,15 +78,21 @@ impl DockerRuntime {
         )?
         .negotiate_version()
         .await?;
-        let server_nano_cpus = docker
-            .info()
-            .await?
+        let info = docker.info().await?;
+        let is_rootless = info
+            .security_options
+            .unwrap_or_default()
+            .iter()
+            .any(|option| option == ROOTLESS_SECURITY_OPTION);
+        let server_nano_cpus = info
             .ncpu
             .map_or(i64::MAX, |cores| cores.saturating_mul(NANO_CPUS_PER_CORE));
         Ok(Self {
             docker,
             instance: config.instance,
             allows_rootful_docker: config.allows_rootful_docker,
+            is_rootless,
+            socket: config.socket,
             server_nano_cpus,
         })
     }
@@ -304,15 +314,7 @@ impl DockerRuntime {
 #[async_trait]
 impl ContainerRuntime for DockerRuntime {
     async fn prepare(&self) -> Result<(), RuntimeError> {
-        let is_rootless = self
-            .docker
-            .info()
-            .await?
-            .security_options
-            .unwrap_or_default()
-            .iter()
-            .any(|option| option == ROOTLESS_SECURITY_OPTION);
-        if !is_rootless {
+        if !self.is_rootless {
             if !self.allows_rootful_docker {
                 return Err(RuntimeError::RootfulDocker);
             }
@@ -337,6 +339,16 @@ impl ContainerRuntime for DockerRuntime {
         paths: &[&str],
     ) -> Result<Option<RepositoryFile>, Failure> {
         build::first_file(self, source, paths).await
+    }
+
+    async fn place_files(
+        &self,
+        source: &BuildSource,
+        application_id: ApplicationId,
+        paths: &[String],
+    ) -> Result<Vec<PlacedFile>, Failure> {
+        self.copy_repository_files(source, application_id, paths)
+            .await
     }
 
     async fn pull_image(&self, reference: &str) -> Result<String, Failure> {
@@ -516,6 +528,7 @@ impl ContainerRuntime for DockerRuntime {
     }
 
     async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError> {
+        self.remove(&self.files_container(id)).await?;
         self.remove(&self.build_container(id)).await
     }
 
@@ -765,6 +778,14 @@ impl ContainerRuntime for DockerRuntime {
 
     fn application_host(&self, id: DeploymentId) -> String {
         self.main_container(id)
+    }
+
+    fn stack_host(&self, id: DeploymentId, service: &str) -> String {
+        format!("{}-{service}", self.main_container(id))
+    }
+
+    fn data_host(&self, id: ApplicationId, service: &str) -> String {
+        self.resource_name(&format!("data-{id}-{service}"))
     }
 }
 

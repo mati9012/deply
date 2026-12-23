@@ -9,7 +9,7 @@ use std::{
 
 use deply_core::{ApplicationId, DeploymentId, DomainName, HealthPath};
 use deply_runtime::{ContainerRuntime, PublishedPort, RuntimeError, ServiceContainer};
-use reqwest::{Client, header::HOST, redirect::Policy};
+use reqwest::{Client, StatusCode, header::HOST, redirect::Policy};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::io::sink;
@@ -155,13 +155,16 @@ impl Proxy {
         self.public.as_ref()?.certificate_expiry(hostname).await
     }
 
-    pub async fn is_candidate_healthy(&self, path: &HealthPath) -> bool {
+    pub async fn candidate_status(&self, path: &HealthPath) -> Option<u16> {
         self.client
             .get(format!("http://127.0.0.1:{}{path}", self.local_port))
             .header(HOST, &self.candidate_hostname)
             .send()
             .await
-            .is_ok_and(|response| response.status().is_success())
+            .ok()
+            .map(|response| response.status())
+            .filter(|status| *status != StatusCode::BAD_GATEWAY)
+            .map(|status| status.as_u16())
     }
 }
 

@@ -18,7 +18,7 @@ use deply_git::{AccessToken, GitHub};
 use deply_proxy::Proxy;
 use deply_runtime::{ApplicationContainer, BuildSource, ContainerRuntime, ContainerState};
 use deply_secrets::SecretKey;
-use routing::Candidate;
+use routing::{Candidate, Version};
 use stack::{BuiltVersion, Release, StackStart, data_services};
 use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep};
@@ -252,6 +252,10 @@ impl DeploymentEngine {
             Some(version) => {
                 log.write(&format!("Restoring {}.", deployment.version))
                     .await;
+                if let Some(compose) = &version.compose {
+                    self.place_released_files(application.id, id, &Release::read(compose)?, log)
+                        .await?;
+                }
                 self.advance(&application, id, Preparing, Starting).await?;
                 version
             }
@@ -305,7 +309,13 @@ impl DeploymentEngine {
             application.health_path
         ))
         .await;
-        self.wait_until_healthy(&application, id, log).await?;
+        let candidate = Version {
+            deployment_id: id,
+            port: application.port,
+            compose: version.compose.as_deref(),
+        };
+        self.wait_until_healthy(&application, &candidate, log)
+            .await?;
         if version.compose.is_some()
             && let Err(failure) = self.require_running_services(id).await
         {
@@ -316,7 +326,7 @@ impl DeploymentEngine {
         self.advance(&application, id, HealthChecking, SwitchingTraffic)
             .await?;
         self.runtime.keep_application_running(id).await?;
-        self.switch_traffic(&application, id).await?;
+        self.switch_traffic(&application, &candidate).await?;
         self.changed(&application, id);
         log.write("Traffic switched to the new version.").await;
         self.retire(&application, &kept_services, log).await;
@@ -390,10 +400,11 @@ impl DeploymentEngine {
     async fn wait_until_healthy(
         &self,
         application: &ApplicationRecord,
-        id: DeploymentId,
+        version: &Version<'_>,
         log: &DeploymentLog,
     ) -> Result<(), Failure> {
-        self.route_candidate(application, id, false)
+        let id = version.deployment_id;
+        self.route_candidate(application, version, false)
             .await
             .map_err(routing_failure)?;
 
@@ -407,22 +418,14 @@ impl DeploymentEngine {
                     format!("The application stopped with exit code {code} before it was ready."),
                 );
             }
-            if self
-                .proxy
-                .is_candidate_healthy(&application.health_path)
-                .await
-            {
+            let status = self.proxy.candidate_status(&application.health_path).await;
+            if status.is_some_and(|status| (200..300).contains(&status)) {
                 return Ok(());
             }
             if Instant::now() >= deadline {
                 break Failure::permanent(
                     "health_check_failed",
-                    format!(
-                        "The application did not answer {} on port {} within {} seconds.",
-                        application.health_path,
-                        application.port,
-                        HEALTH_DEADLINE.as_secs()
-                    ),
+                    health_failure(application, status),
                 );
             }
             sleep(HEALTH_INTERVAL).await;
@@ -445,9 +448,10 @@ impl DeploymentEngine {
     async fn switch_traffic(
         &self,
         application: &ApplicationRecord,
-        id: DeploymentId,
+        version: &Version<'_>,
     ) -> Result<(), Failure> {
-        self.route_candidate(application, id, true)
+        let id = version.deployment_id;
+        self.route_candidate(application, version, true)
             .await
             .map_err(routing_failure)?;
         self.database
@@ -488,7 +492,7 @@ impl DeploymentEngine {
             self.forget_candidate().await?;
             self.runtime.remove_application(id).await?;
             self.runtime.discard_services(id).await?;
-            self.revive(application_id).await
+            self.revive(application_id, id).await
         }
         .await;
         if let Err(error) = discarded {
@@ -517,6 +521,24 @@ impl DeploymentEngine {
         self.changed(application, id);
         Ok(())
     }
+}
+
+fn health_failure(application: &ApplicationRecord, status: Option<u16>) -> String {
+    let path = &application.health_path;
+    let seconds = HEALTH_DEADLINE.as_secs();
+    status.map_or_else(
+        || {
+            format!(
+                "The application did not answer {path} on port {} within {seconds} seconds.",
+                application.port
+            )
+        },
+        |status| {
+            format!(
+                "The application answered {path} with status {status} instead of 200 for {seconds} seconds."
+            )
+        },
+    )
 }
 
 fn container_for(

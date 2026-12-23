@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use deply_core::{ApplicationId, DomainId, DomainName, UserId};
+use deply_core::{ApplicationId, DomainId, DomainName, ServiceName, UserId};
 use deply_database::DomainRecord;
 use tokio::{
     net::lookup_host,
@@ -48,12 +48,13 @@ impl DeploymentEngine {
         &self,
         application_id: ApplicationId,
         hostname: &DomainName,
+        service: Option<&ServiceName>,
         user_id: UserId,
         ip: IpAddr,
     ) -> Result<DomainRecord, ControlError> {
         let domain = self
             .database
-            .add_domain(application_id, hostname, user_id, ip)
+            .add_domain(application_id, hostname, service, user_id, ip)
             .await?;
         self.check_domain(domain.id).await
     }

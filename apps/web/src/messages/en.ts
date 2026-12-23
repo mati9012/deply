@@ -190,7 +190,13 @@ export const en = {
       },
     },
     mainService: "Main service (optional)",
-    mainServiceHint: "Gets the address. Others stay private.",
+    mainServiceHint: "Gets the address of the application.",
+    addresses: "More addresses",
+    addressesHint: "Services which the browser also needs, for example an API.",
+    addressService: "Service with an address",
+    addressPort: "Port of the service",
+    addAddress: "Add address",
+    removeAddress: "Remove address",
     composeFile: "Compose file (optional)",
     composeFileHint: "For example deploy/compose.yml",
     runtime: "Runtime",
@@ -338,6 +344,9 @@ export const en = {
     title: "Domains",
     singular: "Domain",
     formHint: "You can add it later",
+    service: "Service",
+    mainService: "Main service",
+    opens: (service: string) => `Opens ${service}`,
     description: "Addresses of your applications on the internet.",
     address: "Address",
     terms: "Certificates come from Let's Encrypt. Adding a domain accepts its terms.",
@@ -433,6 +442,10 @@ export const en = {
     },
   },
   failures: {
+    files_unavailable: {
+      title: "The files from the repository could not be prepared",
+      hint: "The end of the log below shows the reason. Deploy again.",
+    },
     compose_not_found: {
       title: "There is no Compose file.",
       hint: "Add compose.yml to the root of the repository or enter its path in the settings.",
@@ -470,8 +483,8 @@ export const en = {
       hint: "This is usually temporary. Try again in a few minutes.",
     },
     health_check_failed: {
-      title: "The application did not answer its health check.",
-      hint: "Check that it listens on the configured port on all interfaces and answers the health check path with status 200.",
+      title: "The application did not pass its health check.",
+      hint: "Check that it listens on the configured port on all interfaces and that the health check path exists. If the application has no such page, set the path to / in the settings.",
     },
     image_too_large: {
       title: "The image is too large.",

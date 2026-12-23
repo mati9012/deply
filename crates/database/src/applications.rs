@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use deply_core::{ApplicationId, ProjectId, Slug, UserId};
+use sqlx::types::Json;
 
 use crate::{
     ApplicationRecord, ApplicationSettings, AuditEntry, AuditResult, Database, DatabaseError,
@@ -53,8 +54,8 @@ impl Database {
         sqlx::query(
             "INSERT INTO applications
              (id, project_id, name, repository, branch, port, health_path, memory_mb, cpu_millis,
-              source, compose_file, main_service)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+              source, compose_file, main_service, addresses)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(id)
         .bind(application.project_id)
@@ -68,6 +69,7 @@ impl Database {
         .bind(application.settings.source)
         .bind(&application.settings.compose_file)
         .bind(&application.settings.main_service)
+        .bind(Json(&application.settings.addresses))
         .execute(&mut *transaction)
         .await?;
         insert_audit(
@@ -97,7 +99,8 @@ impl Database {
             "UPDATE applications
              SET repository = $2, branch = $3, port = $4, health_path = $5,
                  memory_mb = $6, cpu_millis = $7,
-                 source = $8, compose_file = $9, main_service = $10
+                 source = $8, compose_file = $9, main_service = $10,
+                 addresses = $11
              WHERE id = $1",
         )
         .bind(id)
@@ -110,6 +113,7 @@ impl Database {
         .bind(settings.source)
         .bind(&settings.compose_file)
         .bind(&settings.main_service)
+        .bind(Json(&settings.addresses))
         .execute(&mut *lock.transaction)
         .await?;
         lock.commit("application.update", user_id, ip).await?;

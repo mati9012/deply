@@ -30,6 +30,12 @@ export interface Settings {
   source: "dockerfile" | "compose";
   compose_file: string | null;
   main_service: string | null;
+  addresses: ServiceAddress[];
+}
+
+export interface ServiceAddress {
+  service: string;
+  port: number;
 }
 
 export interface ServiceStatus {
@@ -47,6 +53,7 @@ export interface Application extends Settings {
   name: string;
   hostname: string;
   url: string;
+  links: { service: string; hostname: string; url: string }[];
   domain: string | null;
   database_id: string | null;
   database_name: string | null;
@@ -122,6 +129,7 @@ export interface Domain {
   application_name: string;
   project_name: string;
   hostname: string;
+  service: string | null;
   found_addresses: string[];
   created_at: string;
   checked_at: string | null;
@@ -213,7 +221,8 @@ export async function request<T>(method: Method, path: string, body?: unknown): 
     throw new ApiError(0, "unreachable", "Deply is not responding.");
   }
   if (response.ok) {
-    return (response.status === 204 ? undefined : await response.json()) as T;
+    const body = await response.text();
+    return (body ? JSON.parse(body) : undefined) as T;
   }
   const details = (await response.json().catch(() => null)) as {
     error?: { code: string; message: string };

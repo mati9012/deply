@@ -734,6 +734,19 @@ textarea {
   -webkit-text-security: disc;
 }
 
+.addresses {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.addresses .variable {
+  width: 100%;
+}
+
 .variable {
   display: flex;
   flex-wrap: wrap;

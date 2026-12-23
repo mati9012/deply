@@ -1,35 +1,20 @@
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::{
-    Build, Mount, Variables,
+    Build, Mount, MountSource, Service, Variables, Volume,
     reader::{Reader, shown},
 };
 
-const REGISTRIES: [&str; 12] = [
-    "docker.io",
-    "ghcr.io",
-    "quay.io",
-    "gcr.io",
-    "public.ecr.aws",
-    "mcr.microsoft.com",
-    "registry.gitlab.com",
-    "registry.k8s.io",
-    "docker.elastic.co",
-    "docker.n8n.io",
-    "lscr.io",
-    "codeberg.org",
-];
-const REGISTRY_REJECTED: &str =
-    "the image must come from a public registry such as docker.io, ghcr.io or quay.io.";
-const HOST_DIRECTORY: &str = "mounts a file or directory of the server. Use a named volume or copy the file in a Dockerfile.";
-const UNNAMED_VOLUME: &str = "is a volume without a name. Give it a name and add it to volumes.";
+const IMAGE_REJECTED: &str = "is not a valid image name.";
 const OUTSIDE_REPOSITORY: &str = "must be a path inside the repository.";
 
 pub fn read_image(reader: &mut Reader<'_>, place: &str, value: &Value) -> Option<String> {
     let text = reader.text(place, value)?;
     let place_image = image_reference(&text);
     if place_image.is_none() {
-        reader.reject(place, REGISTRY_REJECTED);
+        reader.reject(place, IMAGE_REJECTED);
     }
     place_image
 }
@@ -45,7 +30,7 @@ fn image_reference(text: &str) -> Option<String> {
         None => (name, None),
     };
     let is_component = |component: &str| {
-        !component.is_empty()
+        component.starts_with(|first: char| first.is_ascii_alphanumeric())
             && component.bytes().all(|byte| {
                 byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
             })
@@ -61,11 +46,19 @@ fn image_reference(text: &str) -> Option<String> {
             hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
     };
-    let first = repository.split('/').next()?;
-    let names_registry = repository.contains('/') && (first.contains('.') || first == "localhost");
-    let is_allowed = repository.len() <= 200
-        && repository.split('/').all(is_component)
-        && (!names_registry || REGISTRIES.contains(&first))
+    let is_registry = |name: &str| {
+        (name.contains(['.', ':']) || name == "localhost")
+            && !name.starts_with('.')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".:-[]".contains(&byte))
+    };
+    let path = match repository.split_once('/') {
+        Some((registry, path)) if is_registry(registry) => path,
+        _ => repository,
+    };
+    let is_allowed = repository.len() <= 255
+        && path.split('/').all(is_component)
         && tag.is_none_or(is_tag)
         && digest.is_none_or(is_digest);
     if !is_allowed {
@@ -77,36 +70,32 @@ fn image_reference(text: &str) -> Option<String> {
     })
 }
 
-pub fn read_build(
-    reader: &mut Reader<'_>,
-    place: &str,
-    value: &Value,
-    directory: &str,
-) -> Option<Build> {
-    let mut context = Some(directory.to_owned());
+pub fn read_build(reader: &mut Reader<'_>, build_place: &str, value: &Value) -> Option<Build> {
+    let mut context = Some(String::new());
     let mut dockerfile = Some("Dockerfile".to_owned());
     let mut target = None;
     let mut arguments = Variables::new();
     if let Value::Object(settings) = value {
         for (key, value) in settings {
-            let place = format!("{place}.{}", shown(key));
+            let place = format!("{build_place}.{}", shown(key));
             match key.as_str() {
-                "context" => context = read_path(reader, &place, value, directory),
-                "dockerfile" => dockerfile = read_path(reader, &place, value, ""),
+                "context" => context = read_context(reader, &place, value),
+                "dockerfile" => dockerfile = read_path(reader, &place, value),
                 "target" => target = reader.checked_text(&place, value, is_name),
                 "args" => arguments = reader.variables(&place, value),
-                "cache_from" | "cache_to" | "labels" | "pull" => {
-                    reader.note(&place, "has no effect in Deply.");
-                }
-                _ => reader.reject_key(&place, key, value),
+                "dockerfile_inline" => reader.reject(
+                    &place,
+                    "is not supported. Save the Dockerfile in the repository.",
+                ),
+                _ => reader.ignore_key(build_place, key, value),
             }
         }
     } else {
-        context = read_path(reader, place, value, directory);
+        context = read_context(reader, build_place, value);
     }
     let dockerfile = dockerfile?;
     if dockerfile.is_empty() {
-        reader.reject(place, OUTSIDE_REPOSITORY);
+        reader.reject(build_place, OUTSIDE_REPOSITORY);
         return None;
     }
     Some(Build {
@@ -117,21 +106,30 @@ pub fn read_build(
     })
 }
 
-fn read_path(
-    reader: &mut Reader<'_>,
-    place: &str,
-    value: &Value,
-    directory: &str,
-) -> Option<String> {
+fn read_context(reader: &mut Reader<'_>, place: &str, value: &Value) -> Option<String> {
     let text = reader.text(place, value)?;
-    let path = path_inside(directory, &text);
+    if is_remote(&text) {
+        return Some(text);
+    }
+    read_path(reader, place, value)
+}
+
+pub fn is_remote(context: &str) -> bool {
+    ["https://", "http://", "git://", "ssh://", "git@"]
+        .iter()
+        .any(|scheme| context.starts_with(scheme))
+}
+
+fn read_path(reader: &mut Reader<'_>, place: &str, value: &Value) -> Option<String> {
+    let text = reader.text(place, value)?;
+    let path = path_inside("", &text);
     if path.is_none() {
         reader.reject(place, OUTSIDE_REPOSITORY);
     }
     path
 }
 
-fn path_inside(directory: &str, path: &str) -> Option<String> {
+pub fn path_inside(directory: &str, path: &str) -> Option<String> {
     let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"._-/@+ ".contains(&byte);
     if path.is_empty() || path.starts_with('/') || path.len() > 200 || !path.bytes().all(is_plain) {
         return None;
@@ -152,46 +150,47 @@ fn path_inside(directory: &str, path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-pub fn read_mounts(reader: &mut Reader<'_>, place: &str, value: &Value) -> Vec<Mount> {
+pub fn read_mounts(reader: &mut Reader<'_>, service: &mut Service, place: &str, value: &Value) {
     let Some(items) = value.as_array() else {
         reader.reject(place, "must be a list.");
-        return Vec::new();
+        return;
     };
-    let mut mounts = Vec::new();
     for (position, item) in items.iter().enumerate() {
         let place = format!("{place}[{position}]");
         let mount = match item {
-            Value::Object(_) => read_long_mount(reader, &place, item),
-            _ => read_short_mount(reader, &place, item),
+            Value::Object(_) => read_long_mount(reader, service, &place, item),
+            _ => read_short_mount(reader, &service.name, &place, item),
         };
-        mounts.extend(mount);
+        if let Some(mount) = mount {
+            service.mounts.retain(|other| other.path != mount.path);
+            service.mounts.push(mount);
+        }
     }
-    mounts
 }
 
-fn read_short_mount(reader: &mut Reader<'_>, place: &str, value: &Value) -> Option<Mount> {
+fn read_short_mount(
+    reader: &mut Reader<'_>,
+    service: &str,
+    place: &str,
+    value: &Value,
+) -> Option<Mount> {
     let text = reader.text(place, value)?;
     let mut parts = text.splitn(3, ':');
     let source = parts.next().unwrap_or_default();
     let Some(target) = parts.next() else {
-        reader.reject(place, UNNAMED_VOLUME);
-        return None;
+        return mount(reader, service, place, ("", source), false);
     };
-    let mut is_read_only = false;
-    for option in parts.next().unwrap_or_default().split(',') {
-        match option {
-            "ro" => is_read_only = true,
-            "" | "rw" | "z" | "Z" => {}
-            _ => {
-                reader.reject(place, "has an option that is not supported.");
-                return None;
-            }
-        }
-    }
-    named_mount(reader, place, source, target, is_read_only)
+    let options = parts.next().unwrap_or_default();
+    let is_read_only = options.split(',').any(|option| option == "ro");
+    mount(reader, service, place, (source, target), is_read_only)
 }
 
-fn read_long_mount(reader: &mut Reader<'_>, place: &str, value: &Value) -> Option<Mount> {
+fn read_long_mount(
+    reader: &mut Reader<'_>,
+    service: &mut Service,
+    place: &str,
+    value: &Value,
+) -> Option<Mount> {
     let settings = reader.object(place, value)?;
     let mut kind = String::new();
     let (mut source, mut target) = (String::new(), String::new());
@@ -202,46 +201,90 @@ fn read_long_mount(reader: &mut Reader<'_>, place: &str, value: &Value) -> Optio
             "source" | "src" => source = reader.text(place, value)?,
             "target" | "dst" | "destination" => target = reader.text(place, value)?,
             "read_only" => is_read_only = reader.is_true(place, value),
-            _ => reader.reject_key(place, key, value),
+            "bind" | "volume" | "tmpfs" | "consistency" => {}
+            _ => reader.ignore_key(place, key, value),
         }
     }
     match kind.as_str() {
-        "volume" => named_mount(reader, place, &source, &target, is_read_only),
-        "bind" => {
-            reader.reject(place, HOST_DIRECTORY);
+        "volume" | "bind" => mount(
+            reader,
+            &service.name,
+            place,
+            (&source, &target),
+            is_read_only,
+        ),
+        "tmpfs" => {
+            service
+                .options
+                .temporary_directories
+                .insert(target, String::new());
             None
         }
         _ => {
-            reader.reject(place, "has a type that is not supported. Use volume.");
+            reader.reject(place, "has an unknown type. Use volume, bind or tmpfs.");
             None
         }
     }
 }
 
-fn named_mount(
+fn mount(
     reader: &mut Reader<'_>,
+    service: &str,
     place: &str,
-    source: &str,
-    target: &str,
+    (source, target): (&str, &str),
     is_read_only: bool,
 ) -> Option<Mount> {
-    let reason = if source.is_empty() {
-        UNNAMED_VOLUME
-    } else if source.starts_with(['.', '~']) || source.contains(['/', '\\']) {
-        HOST_DIRECTORY
-    } else if !is_name(source) {
-        "has a volume name that is not allowed."
-    } else if !is_container_path(target) {
-        "must be mounted at a full path inside the container."
+    if !is_container_path(target) {
+        reader.reject(
+            place,
+            "must be mounted at a full path inside the container.",
+        );
+        return None;
+    }
+    let is_socket = Path::new(source)
+        .extension()
+        .is_some_and(|extension| extension == "sock");
+    let (source, holds_data) = if source.is_empty() {
+        let name = format!(
+            "{service}{}",
+            target.replace(|next| !is_name_byte(next), "-")
+        );
+        (named(&name), true)
+    } else if source.starts_with(['/', '~']) {
+        (
+            MountSource::Server(source.to_owned()),
+            !is_read_only && !is_socket,
+        )
+    } else if source.starts_with('.') {
+        let Some(path) = path_inside("", source) else {
+            reader.reject(place, OUTSIDE_REPOSITORY);
+            return None;
+        };
+        (MountSource::Repository(path), !is_read_only)
+    } else if is_name(source) {
+        (named(source), true)
     } else {
-        return Some(Mount {
-            volume: source.to_owned(),
-            path: target.to_owned(),
-            is_read_only,
-        });
+        reader.reject(place, "has a volume name that is not allowed.");
+        return None;
     };
-    reader.reject(place, reason);
-    None
+    Some(Mount {
+        source,
+        path: target.to_owned(),
+        is_read_only,
+        holds_data,
+        is_required: false,
+    })
+}
+
+fn named(name: &str) -> MountSource {
+    MountSource::Volume(Volume {
+        name: name.to_owned(),
+        ..Default::default()
+    })
+}
+
+fn is_name_byte(next: char) -> bool {
+    next.is_ascii_alphanumeric() || "._-".contains(next)
 }
 
 pub fn is_container_path(path: &str) -> bool {
@@ -270,6 +313,11 @@ mod tests {
             ("redis", "redis:latest"),
             ("postgres:17-alpine", "postgres:17-alpine"),
             ("ghcr.io/me/app", "ghcr.io/me/app:latest"),
+            ("localhost:5000/app", "localhost:5000/app:latest"),
+            (
+                "registry.home:5000/me/app:v1",
+                "registry.home:5000/me/app:v1",
+            ),
         ] {
             assert_eq!(image_reference(text).as_deref(), Some(expected));
         }
@@ -278,18 +326,9 @@ mod tests {
     }
 
     #[test]
-    fn refuses_registries_inside_the_network() {
+    fn refuses_broken_names() {
         for text in [
             "",
-            "localhost/app",
-            "localhost:5000/app",
-            "169.254.169.254/latest",
-            "10.0.0.1:5000/app",
-            "INTERNAL/app",
-            "registry.internal/app",
-            "ghcr.io:8080/app",
-            "ghcr.io.evil.example/app",
-            "[::1]/app",
             "https://ghcr.io/app",
             "app@sha256:short",
             "app:tag:tag",

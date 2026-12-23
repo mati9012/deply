@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Settings } from "../api";
+import type { ServiceAddress, Settings } from "../api";
 import { useMessages } from "../language";
 import { RepositoryField } from "./repository-field";
 import { Field } from "./ui";
@@ -17,8 +17,10 @@ export const DEFAULT_SETTINGS: Settings = {
   source: "dockerfile",
   compose_file: null,
   main_service: null,
+  addresses: [],
 };
 
+const SERVICE_NAME = "[A-Za-z0-9][A-Za-z0-9._\\-]*";
 const SOURCES = ["dockerfile", "compose"] as const;
 
 export function memoryLabel(megabytes: number): string {
@@ -61,7 +63,7 @@ export function SettingsFields({
             <Field label={form.mainService} hint={form.mainServiceHint}>
               <input
                 name="main_service"
-                pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"
+                pattern={SERVICE_NAME}
                 title={form.mainServiceHint}
                 maxLength={63}
                 autoComplete="off"
@@ -83,6 +85,12 @@ export function SettingsFields({
               />
             </Field>
           </div>
+        )}
+        {settings.source === "compose" && (
+          <ServiceAddresses
+            addresses={settings.addresses}
+            onChange={(addresses) => change({ addresses })}
+          />
         )}
       </FormSection>
       <FormSection title={form.runtime}>
@@ -140,6 +148,65 @@ export function SettingsFields({
         </div>
       </FormSection>
     </>
+  );
+}
+
+function ServiceAddresses({
+  addresses,
+  onChange,
+}: {
+  addresses: ServiceAddress[];
+  onChange: (addresses: ServiceAddress[]) => void;
+}) {
+  const { form } = useMessages();
+  const change = (position: number, part: Partial<ServiceAddress>) =>
+    onChange(
+      addresses.map((address, index) => (index === position ? { ...address, ...part } : address)),
+    );
+  return (
+    <fieldset className="addresses">
+      <legend>{form.addresses}</legend>
+      <p className="field-hint">{form.addressesHint}</p>
+      {addresses.map((address, position) => (
+        <div key={position} className="variable">
+          <input
+            required
+            aria-label={form.addressService}
+            placeholder="api"
+            pattern={SERVICE_NAME}
+            maxLength={63}
+            autoComplete="off"
+            spellCheck={false}
+            value={address.service}
+            onChange={(event) => change(position, { service: event.target.value.trim() })}
+          />
+          <input
+            required
+            type="number"
+            aria-label={form.addressPort}
+            placeholder="4000"
+            min={1}
+            max={65535}
+            value={address.port || ""}
+            onChange={(event) => change(position, { port: event.target.valueAsNumber || 0 })}
+          />
+          <button
+            type="button"
+            className="button"
+            onClick={() => onChange(addresses.toSpliced(position, 1))}
+          >
+            {form.removeAddress}
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="button"
+        onClick={() => onChange([...addresses, { service: "", port: 0 }])}
+      >
+        {form.addAddress}
+      </button>
+    </fieldset>
   );
 }
 
