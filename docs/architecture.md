@@ -81,6 +81,8 @@ Restoring first checks the whole file and loads it into a new database next to t
 
 `/api/v1/apps/{id}/logs` is a separate socket with the same checks. It sends the last 500 lines of the live container and then new ones, and moves to the next version after a deployment. Deply does not store these lines: Docker keeps them until the container is removed.
 
+A CPU limit above the number of cores of the server is lowered to it, so Deply also works on a server with one core.
+
 Containers are measured every 10 seconds. The last hour stays in memory and is lost when Deply restarts.
 
 ## Recovery

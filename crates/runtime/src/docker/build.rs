@@ -94,7 +94,7 @@ fn sandbox(runtime: &DockerRuntime, request: &BuildRequest, tag: &str) -> Contai
             network_mode: Some(runtime.build_network()),
             memory: Some(BUILD_MEMORY_BYTES),
             memory_swap: Some(BUILD_MEMORY_BYTES),
-            nano_cpus: Some(BUILD_NANO_CPUS),
+            nano_cpus: Some(BUILD_NANO_CPUS.min(runtime.server_nano_cpus)),
             pids_limit: Some(BUILD_PIDS_LIMIT),
             cap_drop: Some(vec!["ALL".to_owned()]),
             cap_add: Some(["SETGID", "SETUID"].map(str::to_owned).to_vec()),
