@@ -5,6 +5,7 @@ mod secrets;
 use std::{collections::HashMap, net::IpAddr, path::PathBuf};
 
 use async_trait::async_trait;
+use deply_compose::{Build, Service};
 use deply_core::{ApplicationId, CommitSha, DatabaseId, DeploymentId, Failure, ResourceLimits};
 use futures_util::stream::BoxStream;
 use serde::Serialize;
@@ -42,12 +43,58 @@ pub struct RuntimeConfig {
     pub allows_rootful_docker: bool,
 }
 
-pub struct BuildRequest {
+pub struct BuildSource {
     pub deployment_id: DeploymentId,
     pub clone_url: String,
     pub access_token: Option<String>,
     pub commit: CommitSha,
+    pub secrets: Vec<String>,
     pub log: mpsc::Sender<String>,
+}
+
+pub struct RepositoryFile {
+    pub path: String,
+    pub text: String,
+}
+
+pub struct StackService {
+    pub deployment_id: DeploymentId,
+    pub application_id: ApplicationId,
+    pub service: Service,
+    pub is_main: bool,
+    pub image_id: String,
+    pub port: i32,
+    pub secrets: Vec<String>,
+    pub limits: ResourceLimits,
+    pub replaces: Option<DeploymentId>,
+}
+
+impl StackService {
+    #[must_use]
+    pub fn is_persistent(&self) -> bool {
+        !self.is_main && !self.service.mounts.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceState {
+    Starting,
+    Running,
+    Healthy,
+    Unhealthy,
+    Finished,
+    Crashed,
+    Stopped,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ServiceStatus {
+    pub name: String,
+    pub state: ServiceState,
+    pub is_main: bool,
+    pub keeps_data: bool,
+    pub restarts: i64,
 }
 
 pub struct ApplicationContainer {
@@ -123,7 +170,32 @@ pub struct ContainerUsage {
 #[async_trait]
 pub trait ContainerRuntime: Send + Sync {
     async fn prepare(&self) -> Result<(), RuntimeError>;
-    async fn build(&self, request: BuildRequest) -> Result<String, Failure>;
+    async fn build(
+        &self,
+        source: &BuildSource,
+        build: &Build,
+        tag: &str,
+    ) -> Result<String, Failure>;
+    async fn read_first_file(
+        &self,
+        source: &BuildSource,
+        paths: &[&str],
+    ) -> Result<Option<RepositoryFile>, Failure>;
+    async fn pull_image(&self, reference: &str) -> Result<String, Failure>;
+    async fn declared_volumes(&self, image_id: &str) -> Result<Vec<String>, RuntimeError>;
+    async fn release_volumes(
+        &self,
+        service: &StackService,
+        kept: &[String],
+    ) -> Result<(), RuntimeError>;
+    async fn start_service(&self, service: &StackService) -> Result<(), RuntimeError>;
+    async fn stack_status(&self, id: DeploymentId) -> Result<Vec<ServiceStatus>, RuntimeError>;
+    async fn discard_services(&self, id: DeploymentId) -> Result<(), RuntimeError>;
+    async fn remove_unused_services(
+        &self,
+        id: ApplicationId,
+        kept: &[String],
+    ) -> Result<(), RuntimeError>;
     async fn start_application(&self, container: &ApplicationContainer)
     -> Result<(), RuntimeError>;
     async fn application_status(&self, id: DeploymentId) -> Result<ContainerStatus, RuntimeError>;

@@ -14,6 +14,7 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Owner account created with a one-time code, sessions and an audit log
 - Projects and applications
 - Deployments from public and private GitHub repositories with a Dockerfile, picked from a list or pasted as a link
+- Several services from a Docker Compose file: one gets the address, the others stay on a private network
 - Builds in a disposable, unprivileged BuildKit container with CPU, memory and time limits
 - Zero-downtime switching: a version that fails its health check never receives traffic
 - Deployment history, build logs and live events over WebSocket
@@ -106,6 +107,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET, POST, DELETE | `/api/v1/github` | The GitHub connection: show, finish, remove |
 | POST | `/api/v1/github/registration` | Start connecting GitHub |
 | GET | `/api/v1/github/repositories` | Repositories Deply can read |
+| GET | `/api/v1/apps/{id}/services` | State of each service of a Compose file |
 | GET | `/api/v1/server` | CPU, memory and disk of the server |
 | GET | `/api/v1/ws` | Live events over WebSocket |
 

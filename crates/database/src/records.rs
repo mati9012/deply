@@ -1,7 +1,7 @@
 use deply_core::{
-    ApplicationId, BackupId, BranchName, CommitSha, DatabaseId, DeploymentId, DeploymentStatus,
-    DomainId, DomainName, HealthPath, ProjectId, RepositoryName, ResourceLimits, Slug, UserId,
-    VariableName, Version,
+    ApplicationId, ApplicationSource, BackupId, BranchName, CommitSha, ComposePath, DatabaseId,
+    DeploymentId, DeploymentStatus, DomainId, DomainName, HealthPath, ProjectId, RepositoryName,
+    ResourceLimits, ServiceName, Slug, UserId, VariableName, Version,
 };
 use serde::Serialize;
 use sqlx::FromRow;
@@ -33,6 +33,9 @@ pub struct ApplicationSettings {
     pub port: u16,
     pub health_path: HealthPath,
     pub limits: ResourceLimits,
+    pub source: ApplicationSource,
+    pub compose_file: Option<ComposePath>,
+    pub main_service: Option<ServiceName>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow)]
@@ -47,6 +50,9 @@ pub struct ApplicationRecord {
     pub health_path: HealthPath,
     pub memory_mb: i32,
     pub cpu_millis: i32,
+    pub source: ApplicationSource,
+    pub compose_file: Option<ComposePath>,
+    pub main_service: Option<ServiceName>,
     pub live_deployment_id: Option<DeploymentId>,
     pub is_stopped: bool,
     pub domain: Option<DomainName>,
@@ -78,6 +84,7 @@ pub struct LiveApplication {
     pub deployment_id: DeploymentId,
     pub image_id: String,
     pub live_port: i32,
+    pub compose: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow)]
@@ -94,6 +101,8 @@ pub struct DeploymentRecord {
     pub commit_sha: Option<CommitSha>,
     pub commit_message: Option<String>,
     pub image_id: Option<String>,
+    #[serde(skip)]
+    pub compose: Option<String>,
     pub failed_stage: Option<DeploymentStatus>,
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,

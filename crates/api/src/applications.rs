@@ -6,14 +6,14 @@ use axum::{
     http::StatusCode,
 };
 use deply_core::{
-    ApplicationId, BranchName, HealthPath, InvalidValue, ProjectId, RepositoryName, ResourceLimits,
-    Slug, Version,
+    ApplicationId, ApplicationSource, BranchName, ComposePath, HealthPath, InvalidValue, ProjectId,
+    RepositoryName, ResourceLimits, ServiceName, Slug, Version,
 };
 use deply_database::{
     ApplicationRecord, ApplicationSettings, DeploymentRecord, NewApplication, SessionRecord,
 };
 use deply_deployment::ApplicationAction;
-use deply_monitoring::{ApplicationStatus, Sample};
+use deply_monitoring::{ApplicationStatus, Sample, ServiceStatus};
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,10 @@ pub struct ApplicationRequest {
     health_path: HealthPath,
     memory_mb: Option<i32>,
     cpu_millis: Option<i32>,
+    #[serde(default)]
+    source: ApplicationSource,
+    compose_file: Option<ComposePath>,
+    main_service: Option<ServiceName>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +51,10 @@ pub struct SettingsRequest {
     health_path: HealthPath,
     memory_mb: i32,
     cpu_millis: i32,
+    #[serde(default)]
+    source: ApplicationSource,
+    compose_file: Option<ComposePath>,
+    main_service: Option<ServiceName>,
 }
 
 impl TryFrom<SettingsRequest> for ApplicationSettings {
@@ -59,6 +67,9 @@ impl TryFrom<SettingsRequest> for ApplicationSettings {
             port: request.port.get(),
             health_path: request.health_path,
             limits: ResourceLimits::new(request.memory_mb, request.cpu_millis)?,
+            source: request.source,
+            compose_file: request.compose_file,
+            main_service: request.main_service,
         })
     }
 }
@@ -166,6 +177,9 @@ pub async fn create(
             health_path: request.health_path,
             memory_mb: request.memory_mb.unwrap_or(DEFAULT_MEMORY_MB),
             cpu_millis: request.cpu_millis.unwrap_or(DEFAULT_CPU_MILLIS),
+            source: request.source,
+            compose_file: request.compose_file,
+            main_service: request.main_service,
         }
         .try_into()?,
     };
@@ -207,6 +221,14 @@ pub async fn status(
 ) -> Result<Json<ApplicationStatus>, ApiError> {
     let application = state.database.find_application(id).await?;
     Ok(Json(state.monitor.status(&application).await?))
+}
+
+pub async fn services(
+    State(state): State<ApiState>,
+    PathId(id): PathId<ApplicationId>,
+) -> Result<Json<Vec<ServiceStatus>>, ApiError> {
+    let application = state.database.find_application(id).await?;
+    Ok(Json(state.monitor.services(&application).await?))
 }
 
 pub async fn metrics(

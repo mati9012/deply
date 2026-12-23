@@ -3,14 +3,19 @@ set -eu
 repository="/srv/git/$1.git"
 branch="$2"
 worktree="$(mktemp -d)"
-cat > "$worktree/Dockerfile"
-cp /srv/base.tar "$worktree"
+if [ "${3:-}" = files ]; then
+    tar -xf - -C "$worktree"
+    find "$worktree" -name Dockerfile -exec sh -c 'cp /srv/base.tar "$(dirname "$1")"' _ {} \;
+else
+    cat > "$worktree/Dockerfile"
+    cp /srv/base.tar "$worktree"
+fi
 if [ ! -d "$repository" ]; then
     git init --quiet --bare --initial-branch=main "$repository"
 fi
 cd "$worktree"
 git init --quiet --initial-branch="$branch"
-git add Dockerfile base.tar
+git add .
 git commit --quiet --message "Publish"
 git push --quiet --force "$repository" "$branch"
 git rev-parse HEAD

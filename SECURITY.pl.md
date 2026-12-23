@@ -21,6 +21,7 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | SSRF | Repozytoria tylko w postaci `owner/name` na github.com. Przekierowania nie są śledzone. |
 | Dostęp do prywatnych repozytoriów | Prywatna GitHub App właściciela z samym odczytem wybranych repozytoriów. Jej klucz jest szyfrowany tak jak sekrety aplikacji. Każdy build dostaje token do jednego repozytorium, wysyłany tylko do github.com, ukryty w logu i unieważniany po buildzie. |
 | Podrobione połączenie z GitHubem | Losowa jednorazowa wartość, ważna godzinę, wiąże odpowiedź GitHuba z żądaniem z panelu |
+| Wrogi plik Compose | Lista obsługiwanych ustawień. Wszystko inne, na przykład `privileged`, socket Dockera, katalogi serwera, sieć hosta albo zewnętrzne wolumeny, zatrzymuje wdrożenie, zanim cokolwiek wystartuje. Obrazy pochodzą tylko ze znanych publicznych rejestrów, więc plik nie skłoni Dockera do łączenia się z adresami w Twojej sieci. Proxy nie jest w sieci z nazwami usług, więc usługa nie przejmie ruchu innej aplikacji. |
 | Wrogi Dockerfile | Jednorazowy rootless BuildKit w osobnej sieci, bez socketu Dockera, ścieżek hosta i sekretów serwera, z limitem 2 GB pamięci, najwyżej 2 CPU, 1024 procesów i 15 minut |
 | Obraz podszywający się pod inny | Obrazy uruchamiane po identyfikatorze treści, a własne obrazy Deply przypięte do digestów |
 | Skradziona kopia bazy | Sekrety aplikacji są zaszyfrowane kluczem z osobnego pliku z prawami 600. API nigdy ich nie zwraca. |
@@ -40,9 +41,11 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Kontenery builda działają bez domyślnych profili seccomp i AppArmor, bo rootless BuildKit musi tworzyć przestrzenie nazw. Zewnętrzną granicą jest rootless Docker.
 - Kto kontroluje demona Dockera lub działa jako użytkownik Deply, odczyta sekrety aplikacji, bo kontenery potrzebują ich jawnie. Aplikacja może też wypisać własne sekrety w postaci, której Deply nie rozpozna.
 - Każdy lokalny użytkownik serwera może słuchać na portach od 80 wzwyż, bo wymaga tego rootless Docker.
+- Usługi z pliku Compose mogą się ze sobą łączyć bez ograniczeń i dostają też uprawnienia `DAC_OVERRIDE` i `FOWNER`, bo oficjalne obrazy baz potrzebują ich do przygotowania wolumenów.
+- Wolumeny z pliku Compose nie mają kopii zapasowych ani limitu rozmiaru i zostają na serwerze po usunięciu usługi.
 - Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.
 - Build nie ma limitu miejsca na dysku, a stare obrazy nie są jeszcze usuwane.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.
 - Kopie leżą na tym samym serwerze co dane, więc nie pomogą po utracie całego serwera.
 - Miejsce zajmowane przez bazy nie ma limitu.
-- Domyślne pule adresów Dockera pozwalają na około 30 sieci na serwer. Każda aplikacja i każda baza zajmuje jedną.
+- Domyślne pule adresów Dockera pozwalają na około 30 sieci na serwer. Każda aplikacja i każda baza zajmuje jedną, a aplikacja z pliku Compose dwie i jeszcze jedną w czasie wdrożenia.

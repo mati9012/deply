@@ -50,7 +50,7 @@ impl Database {
         let deployment: DeploymentRecord = sqlx::query_as(
             "INSERT INTO deployments
              (id, application_id, number, version, status, idempotency_key, replaces_version,
-              is_restore, commit_sha, commit_message, image_id, port, health_path)
+              is_restore, commit_sha, commit_message, image_id, compose, port, health_path)
              SELECT $1, $2, coalesce(max(number), 0) + 1,
                     coalesce((SELECT version FROM deployments WHERE id = $5),
                              max(version) + 1, 0),
@@ -62,6 +62,7 @@ impl Database {
                     (SELECT commit_sha FROM deployments WHERE id = $5),
                     (SELECT commit_message FROM deployments WHERE id = $5),
                     (SELECT image_id FROM deployments WHERE id = $5),
+                    (SELECT compose FROM deployments WHERE id = $5),
                     (SELECT coalesce(restored.port, applications.port)
                      FROM applications LEFT JOIN deployments AS restored ON restored.id = $5
                      WHERE applications.id = $2),
@@ -178,10 +179,16 @@ impl Database {
         Ok(())
     }
 
-    pub async fn save_image(&self, id: DeploymentId, image_id: &str) -> Result<(), DatabaseError> {
-        sqlx::query("UPDATE deployments SET image_id = $2 WHERE id = $1")
+    pub async fn save_image(
+        &self,
+        id: DeploymentId,
+        image_id: &str,
+        compose: Option<&str>,
+    ) -> Result<(), DatabaseError> {
+        sqlx::query("UPDATE deployments SET image_id = $2, compose = $3 WHERE id = $1")
             .bind(id)
             .bind(image_id)
+            .bind(compose)
             .execute(&self.pool)
             .await?;
         Ok(())

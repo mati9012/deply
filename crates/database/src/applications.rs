@@ -52,8 +52,9 @@ impl Database {
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
             "INSERT INTO applications
-             (id, project_id, name, repository, branch, port, health_path, memory_mb, cpu_millis)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             (id, project_id, name, repository, branch, port, health_path, memory_mb, cpu_millis,
+              source, compose_file, main_service)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(id)
         .bind(application.project_id)
@@ -64,6 +65,9 @@ impl Database {
         .bind(&application.settings.health_path)
         .bind(application.settings.limits.memory_mb)
         .bind(application.settings.limits.cpu_millis)
+        .bind(application.settings.source)
+        .bind(&application.settings.compose_file)
+        .bind(&application.settings.main_service)
         .execute(&mut *transaction)
         .await?;
         insert_audit(
@@ -92,7 +96,8 @@ impl Database {
         sqlx::query(
             "UPDATE applications
              SET repository = $2, branch = $3, port = $4, health_path = $5,
-                 memory_mb = $6, cpu_millis = $7
+                 memory_mb = $6, cpu_millis = $7,
+                 source = $8, compose_file = $9, main_service = $10
              WHERE id = $1",
         )
         .bind(id)
@@ -102,6 +107,9 @@ impl Database {
         .bind(&settings.health_path)
         .bind(settings.limits.memory_mb)
         .bind(settings.limits.cpu_millis)
+        .bind(settings.source)
+        .bind(&settings.compose_file)
+        .bind(&settings.main_service)
         .execute(&mut *lock.transaction)
         .await?;
         lock.commit("application.update", user_id, ip).await?;
@@ -160,7 +168,7 @@ impl Database {
     ) -> Result<Vec<LiveApplication>, DatabaseError> {
         Ok(sqlx::query_as(
             "SELECT applications.*, deployments.id AS deployment_id, deployments.image_id,
-                    deployments.port AS live_port
+                    deployments.port AS live_port, deployments.compose
              FROM application_details AS applications
              JOIN deployments ON deployments.id = applications.live_deployment_id
              WHERE deployments.image_id IS NOT NULL AND ($1 IS NULL OR applications.id = $1)

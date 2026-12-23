@@ -51,6 +51,16 @@ impl Environment {
     }
 }
 
+impl Environment {
+    pub fn secrets(&self) -> Vec<String> {
+        self.variables
+            .iter()
+            .filter(|variable| variable.is_secret)
+            .map(|variable| variable.value.clone())
+            .collect()
+    }
+}
+
 impl DeploymentEngine {
     pub fn seal_variable(
         &self,

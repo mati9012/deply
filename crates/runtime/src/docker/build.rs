@@ -7,12 +7,13 @@ use bollard::{
     query_parameters::{AttachContainerOptionsBuilder, ImportImageOptions, InspectImageOptions},
 };
 use bytes::Bytes;
+use deply_compose::Build;
 use deply_core::{DeploymentId, Failure};
 use futures_util::{Stream, StreamExt, TryStreamExt, stream};
 use tokio::{sync::mpsc, time::timeout};
 
 use super::{BYTES_PER_MEGABYTE, DockerRuntime, optional};
-use crate::{BuildRequest, RuntimeError, lines::LineBuffer, secrets::HiddenValues};
+use crate::{BuildSource, RepositoryFile, RuntimeError, lines::LineBuffer, secrets::HiddenValues};
 
 pub const BUILDKIT_IMAGE: &str = "moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585";
 const BUILD_TIMEOUT: Duration = Duration::from_mins(15);
@@ -22,34 +23,106 @@ const BUILD_PIDS_LIMIT: i64 = 1024;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024 * 1024;
 const PENDING_IMAGE_CHUNKS: usize = 16;
 
+const MAX_FILE_BYTES: usize = 64 * 1024;
+const READ_FIRST_FILE: &str = include_str!("read-first-file.sh");
 const TOKEN_VARIABLE: &str = "DEPLY_REPOSITORY_TOKEN";
 
 type ImageChunk = Result<Bytes, io::Error>;
 
-pub async fn run(runtime: &DockerRuntime, request: BuildRequest) -> Result<String, Failure> {
-    let container = runtime.build_container(request.deployment_id);
-    let result = timeout(BUILD_TIMEOUT, build(runtime, &container, &request))
-        .await
-        .unwrap_or_else(|_| {
-            Err(Failure::permanent(
-                "build_timeout",
-                "The build took longer than 15 minutes and was stopped.",
-            ))
-        });
+pub async fn image(
+    runtime: &DockerRuntime,
+    source: &BuildSource,
+    build: &Build,
+    tag: &str,
+) -> Result<String, Failure> {
+    let tag = format!("{}/{}:{tag}", runtime.instance, source.deployment_id);
+    let mut command = vec!["buildctl-daemonless.sh".to_owned()];
+    command.extend(build_command(source, &build.context));
+    command.push(format!("--opt=filename={}", build.dockerfile));
+    command.push(format!("--output=type=docker,name={tag}"));
+    if let Some(target) = &build.target {
+        command.push(format!("--opt=target={target}"));
+    }
+    for (name, value) in &build.arguments {
+        command.push(format!("--opt=build-arg:{name}={value}"));
+    }
+    let load = |chunks| load_image(runtime, chunks);
+    let (result, loaded) = run(runtime, source, command, load).await?;
+    result?;
+    loaded?;
+    image_id(runtime, &tag, source.deployment_id).await
+}
+
+pub async fn first_file(
+    runtime: &DockerRuntime,
+    source: &BuildSource,
+    paths: &[&str],
+) -> Result<Option<RepositoryFile>, Failure> {
+    let mut command = vec![
+        "sh".to_owned(),
+        "-euc".to_owned(),
+        READ_FIRST_FILE.to_owned(),
+        paths.join(" "),
+    ];
+    command.extend(build_command(source, ""));
+    let (result, contents) = run(runtime, source, command, collect_file).await?;
+    result?;
+    let contents = contents?;
+    let Some((name, text)) = contents.split_once('\n') else {
+        return Ok(None);
+    };
+    if text.len() > MAX_FILE_BYTES {
+        return Err(Failure::permanent(
+            "compose_rejected",
+            "The Compose file is larger than 64 kB.",
+        ));
+    }
+    Ok(Some(RepositoryFile {
+        path: name.to_owned(),
+        text: text.to_owned(),
+    }))
+}
+
+async fn collect_file(mut chunks: mpsc::Receiver<ImageChunk>) -> Result<String, RuntimeError> {
+    let mut contents = Vec::new();
+    while let Some(chunk) = chunks.recv().await {
+        contents.extend_from_slice(&chunk.map_err(DockerError::from)?);
+    }
+    Ok(String::from_utf8_lossy(&contents).into_owned())
+}
+
+async fn run<T, F: Future<Output = Result<T, RuntimeError>>>(
+    runtime: &DockerRuntime,
+    source: &BuildSource,
+    command: Vec<String>,
+    consume: impl FnOnce(mpsc::Receiver<ImageChunk>) -> F,
+) -> Result<(Result<(), Failure>, Result<T, RuntimeError>), Failure> {
+    let container = runtime.build_container(source.deployment_id);
+    let body = sandbox(runtime, source, command);
+    let result = timeout(
+        BUILD_TIMEOUT,
+        run_sandbox(runtime, &container, body, source, consume),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(Failure::permanent(
+            "build_timeout",
+            "The build took longer than 15 minutes and was stopped.",
+        ))
+    });
     runtime.remove(&container).await?;
     result
 }
 
-async fn build(
+async fn run_sandbox<T, F: Future<Output = Result<T, RuntimeError>>>(
     runtime: &DockerRuntime,
     container: &str,
-    request: &BuildRequest,
-) -> Result<String, Failure> {
-    let tag = format!("{}/{}:latest", runtime.instance, request.deployment_id);
+    body: ContainerCreateBody,
+    source: &BuildSource,
+    consume: impl FnOnce(mpsc::Receiver<ImageChunk>) -> F,
+) -> Result<(Result<(), Failure>, Result<T, RuntimeError>), Failure> {
     runtime.remove(container).await?;
-    runtime
-        .create(container, sandbox(runtime, request, &tag))
-        .await?;
+    runtime.create(container, body).await?;
     let options = AttachContainerOptionsBuilder::new()
         .stream(true)
         .stdout(true)
@@ -67,43 +140,61 @@ async fn build(
         .map_err(RuntimeError::from)?;
 
     let (sender, receiver) = mpsc::channel(PENDING_IMAGE_CHUNKS);
-    let (forwarded, loaded) = tokio::join!(
+    let hidden = source
+        .access_token
+        .iter()
+        .chain(&source.secrets)
+        .map(String::as_str);
+    let (forwarded, consumed) = tokio::join!(
         forward_output(
             attached.output,
             sender,
-            LineBuffer::new(HiddenValues::new(request.access_token.as_deref())),
-            &request.log
+            LineBuffer::new(HiddenValues::new(hidden)),
+            &source.log
         ),
-        load_image(runtime, receiver),
+        consume(receiver),
     );
     forwarded?;
-    require_success(runtime, container).await?;
-    loaded?;
-    image_id(runtime, &tag, request.deployment_id).await
+    Ok((require_success(runtime, container).await, consumed))
 }
 
-fn sandbox(runtime: &DockerRuntime, request: &BuildRequest, tag: &str) -> ContainerCreateBody {
+fn build_command(source: &BuildSource, directory: &str) -> Vec<String> {
+    let subdirectory = if directory.is_empty() {
+        String::new()
+    } else {
+        format!(":{directory}")
+    };
     let mut command = vec![
         "build".to_owned(),
         "--progress=plain".to_owned(),
         "--frontend=dockerfile.v0".to_owned(),
-        format!("--opt=context={}#{}", request.clone_url, request.commit),
-        format!("--output=type=docker,name={tag}"),
+        format!(
+            "--opt=context={}#{}{subdirectory}",
+            source.clone_url, source.commit
+        ),
     ];
-    let mut environment = Vec::new();
-    if let Some(token) = &request.access_token {
-        let host = repository_host(&request.clone_url);
+    if source.access_token.is_some() {
+        let host = repository_host(&source.clone_url);
         command.push(format!(
             "--secret=id=GIT_AUTH_TOKEN.{host},env={TOKEN_VARIABLE}"
         ));
-        environment.push(format!("{TOKEN_VARIABLE}={token}"));
     }
+    command
+}
+
+fn sandbox(
+    runtime: &DockerRuntime,
+    source: &BuildSource,
+    command: Vec<String>,
+) -> ContainerCreateBody {
     ContainerCreateBody {
         image: Some(BUILDKIT_IMAGE.to_owned()),
-        entrypoint: Some(vec!["buildctl-daemonless.sh".to_owned()]),
-        cmd: Some(command),
-        env: Some(environment),
-        labels: Some(runtime.deployment_labels("build", request.deployment_id)),
+        entrypoint: Some(command),
+        env: source
+            .access_token
+            .as_ref()
+            .map(|token| vec![format!("{TOKEN_VARIABLE}={token}")]),
+        labels: Some(runtime.deployment_labels("build", source.deployment_id)),
         attach_stdout: Some(true),
         attach_stderr: Some(true),
         host_config: Some(HostConfig {

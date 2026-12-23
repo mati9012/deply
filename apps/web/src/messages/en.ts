@@ -177,8 +177,22 @@ export const en = {
     repositoryFormat: "Use owner/name or a link to github.com",
     branch: "Branch",
     build: "Build",
-    dockerfile: "Dockerfile",
-    dockerfileHint: "In the root of the repository",
+    sources: {
+      dockerfile: {
+        name: "Dockerfile",
+        hint: "In the root of the repository",
+        step: (branch: string) => `Build your Dockerfile from ${branch}`,
+      },
+      compose: {
+        name: "Docker Compose",
+        hint: "Several services from one file",
+        step: (branch: string) => `Prepare the services of your Compose file from ${branch}`,
+      },
+    },
+    mainService: "Main service (optional)",
+    mainServiceHint: "Gets the address. Others stay private.",
+    composeFile: "Compose file (optional)",
+    composeFileHint: "For example deploy/compose.yml",
     runtime: "Runtime",
     port: "Port",
     healthCheck: "Health check",
@@ -186,7 +200,6 @@ export const en = {
     memory: "Memory",
     cpu: "CPU",
     next: "What happens next",
-    stepBuild: (branch: string) => `Build your Dockerfile from ${branch}`,
     stepStart: (memory: string, cpu: string) => `Start it with ${memory} of memory and ${cpu}`,
     stepHealth: (path: string) => `Wait until ${path} responds`,
     stepOpen: (hostname: string) => `Open it at ${hostname}`,
@@ -396,7 +409,38 @@ export const en = {
     nothingWasLiveText: "The failed container was removed. Fix the problem and deploy again.",
     back: (name: string) => `Back to ${name}`,
   },
+  services: {
+    title: "Services",
+    main: "Main, has the address",
+    keepsData: "Private, keeps data",
+    private: "Private",
+    state: {
+      starting: "Starting",
+      running: "Running",
+      healthy: "Healthy",
+      unhealthy: "Unhealthy",
+      finished: "Finished",
+      crashed: "Crashed",
+      stopped: "Stopped",
+    },
+  },
   failures: {
+    compose_not_found: {
+      title: "There is no Compose file.",
+      hint: "Add compose.yml to the root of the repository or enter its path in the settings.",
+    },
+    compose_rejected: {
+      title: "The Compose file cannot be used.",
+      hint: "The technical details show each service and setting to change. Nothing was started.",
+    },
+    image_unavailable: {
+      title: "An image could not be downloaded.",
+      hint: "Check the name and tag in the Compose file. Images must be public.",
+    },
+    service_failed: {
+      title: "One of the services did not start.",
+      hint: "The technical details show which one and its last lines.",
+    },
     application_exited: {
       title: "The application stopped before it was ready.",
       hint: "Its last lines are in the technical details. A missing setting or a wrong start command is the usual reason.",
