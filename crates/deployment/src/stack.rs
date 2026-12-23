@@ -459,6 +459,7 @@ impl DeploymentEngine {
                     .addresses
                     .iter()
                     .any(|address| address.service.as_str() == service.name),
+                has_data_services: !kept.is_empty(),
                 files_revision: release.revision_of(&service),
                 containers: containers.clone(),
                 image_id: image_id.unwrap_or_default(),

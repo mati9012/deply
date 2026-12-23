@@ -22,6 +22,7 @@ use tokio::{
 
 pub use docker::DockerRuntime;
 
+const DATABASE_SERVICE: &str = "db-";
 const NETWORK_NAME_DIGITS: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
@@ -84,6 +85,7 @@ pub struct StackService {
     pub service: Service,
     pub is_main: bool,
     pub has_address: bool,
+    pub has_data_services: bool,
     pub image_id: String,
     pub files_revision: String,
     pub containers: BTreeMap<String, String>,
@@ -162,7 +164,7 @@ pub struct ServiceContainer {
 
 #[must_use]
 pub fn database_service(id: DatabaseId) -> String {
-    format!("db-{id}")
+    format!("{DATABASE_SERVICE}{id}")
 }
 
 #[must_use]

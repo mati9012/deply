@@ -51,4 +51,4 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.
 - Kopie leżą na tym samym serwerze co dane, więc nie pomogą po utracie całego serwera.
 - Miejsce zajmowane przez bazy nie ma limitu.
-- Domyślne pule adresów Dockera pozwalają na około 30 sieci na serwer. Każda aplikacja i każda baza zajmuje jedną, a aplikacja z pliku Compose dwie i jeszcze jedną w czasie wdrożenia.
+- Domyślne pule adresów Dockera pozwalają na około 30 sieci na serwer. Każda aplikacja i każda baza zajmuje jedną, a aplikacja z pliku Compose dwie, jeszcze jedną dla usług z danymi i jedną w czasie wdrożenia.

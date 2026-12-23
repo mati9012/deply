@@ -25,7 +25,8 @@ use super::{
     rotated_logs,
 };
 use crate::{
-    ContainerRuntime, RuntimeError, ServiceState, ServiceStatus, StackService, network_name,
+    ContainerRuntime, DATABASE_SERVICE, RuntimeError, ServiceState, ServiceStatus, StackService,
+    network_name,
 };
 
 const DATA_ROLE: &str = "data";
@@ -35,6 +36,7 @@ pub const SERVICE_LABEL: &str = "deply.service";
 pub const HIDDEN_LABEL: &str = "deply.hidden";
 const WRITES_LABEL: &str = "deply.writes.";
 const DOCKER_SOCKETS: [&str; 2] = ["/var/run/docker.sock", "/run/docker.sock"];
+const HOME_NETWORK_PRIORITY: i64 = 1;
 const DATA_STOP_TIMEOUT_SECONDS: i32 = 60;
 const PULL_TIMEOUT: Duration = Duration::from_mins(15);
 const CAPABILITIES: [&str; 5] = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"];
@@ -271,37 +273,90 @@ impl DockerRuntime {
             self.deployment_labels("network", service.deployment_id),
         )
         .await?;
-        let shared = self.application_network(service.application_id);
-        self.ensure_network(&shared).await?;
+        let home = self.home_network(service);
+        for network in self.joined_networks(service) {
+            self.ensure_network(&network).await?;
+        }
 
         let revision = revision(service);
         let existing = optional(self.docker.inspect_container(&name, None).await)?;
+        let joins_networks = own_namespace(service).is_none();
         if existing.is_some_and(|container| label(&container, REVISION_LABEL) == Some(&revision)) {
-            if own_namespace(service).is_none() {
-                self.join_stack(&name, &network, service).await?;
+            if joins_networks {
+                self.join(&name, &network, Vec::new()).await?;
             }
         } else {
             self.stop(&name, DATA_STOP_TIMEOUT_SECONDS).await?;
             self.remove(&name).await?;
-            self.create(&name, self.service_body(service, &network, revision))
+            self.create(&name, self.service_body(service, &home, revision))
                 .await?;
             self.write_contents(&name, &service.service.contents)
                 .await?;
-            let joins_networks = own_namespace(service).is_none();
             if joins_networks {
-                self.join(&name, &shared, vec![network_name(&name)]).await?;
-            }
-            if let Some(replaced) = service
-                .replaces
-                .filter(|_| joins_networks && service.is_persistent())
-            {
-                let network = self.stack_network(replaced);
-                if optional(self.docker.inspect_network(&network, None).await)?.is_some() {
-                    self.join_stack(&name, &network, service).await?;
-                }
+                self.join_networks(&name, service).await?;
             }
         }
         self.docker.start_container(&name, None).await?;
+        Ok(())
+    }
+
+    fn data_network(&self, id: ApplicationId) -> String {
+        self.resource_name(&format!("data-{id}"))
+    }
+
+    fn home_network(&self, service: &StackService) -> String {
+        if service.is_persistent() {
+            self.data_network(service.application_id)
+        } else {
+            self.stack_network(service.deployment_id)
+        }
+    }
+
+    fn joined_networks(&self, service: &StackService) -> Vec<String> {
+        let mut networks = Vec::new();
+        if service.has_data_services {
+            networks.push(self.data_network(service.application_id));
+        }
+        if self.uses_shared_network(service) {
+            networks.push(self.application_network(service.application_id));
+        }
+        networks
+    }
+
+    fn uses_shared_network(&self, service: &StackService) -> bool {
+        let managed_database = self.resource_name(DATABASE_SERVICE);
+        service.is_main
+            || service.has_address
+            || service
+                .service
+                .environment
+                .values()
+                .any(|value| value.contains(&managed_database))
+    }
+
+    async fn join_networks(
+        &self,
+        container: &str,
+        service: &StackService,
+    ) -> Result<(), RuntimeError> {
+        let shared = self.application_network(service.application_id);
+        let mut networks = self.joined_networks(service);
+        networks.push(self.stack_network(service.deployment_id));
+        if let Some(replaced) = service.replaces.filter(|_| service.is_persistent()) {
+            let network = self.stack_network(replaced);
+            if optional(self.docker.inspect_network(&network, None).await)?.is_some() {
+                networks.push(network);
+            }
+        }
+        let home = self.home_network(service);
+        for network in networks.iter().filter(|network| **network != home) {
+            let aliases = if *network == shared {
+                vec![network_name(container)]
+            } else {
+                Vec::new()
+            };
+            self.join(container, network, aliases).await?;
+        }
         Ok(())
     }
 
@@ -367,6 +422,7 @@ impl DockerRuntime {
                     network.to_owned(),
                     EndpointSettings {
                         aliases: Some(service.aliases.clone()),
+                        gw_priority: Some(HOME_NETWORK_PRIORITY),
                         ..Default::default()
                     },
                 )])),
@@ -455,16 +511,6 @@ impl DockerRuntime {
             log_config: Some(rotated_logs()),
             ..Default::default()
         }
-    }
-
-    async fn join_stack(
-        &self,
-        container: &str,
-        network: &str,
-        service: &StackService,
-    ) -> Result<(), RuntimeError> {
-        self.join(container, network, service.service.aliases.clone())
-            .await
     }
 
     async fn join(

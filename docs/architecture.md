@@ -73,7 +73,7 @@ The main service is the one from the settings, or the only one with `ports`. Wit
 
 A path such as `./site` lives on one volume of the application. Every deployment copies the files from the repository there and leaves other files and the owners of existing directories alone, like `git pull`. All versions share these files; after a failed deployment Deply copies back the files of the live version.
 
-Each version has its own network, so old and new services never mix. Services without a volume start next to the old ones, like any application. A service with a volume keeps running between versions and joins the network of the new one. It restarts only when its image, settings or variables change, because two copies must not write to the same volume. The main service with a volume always restarts. If the new version fails, Deply brings back the previous definition. It cannot undo changes the new version made to the data.
+Each version has its own network, so old and new services never mix. Services without a volume start next to the old ones, like any application. Services that keep data have one network for the whole application, so their addresses stay the same. Such a service keeps running between versions and joins the network of the new one. It restarts only when its image, settings or variables change, because two copies must not write to the same volume. The main service with a volume always restarts. If the new version fails, Deply brings back the previous definition. It cannot undo changes the new version made to the data.
 
 The file and the image IDs are stored with the deployment without the values of variables, so restoring a version uses the current environment.
 

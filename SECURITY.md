@@ -51,4 +51,4 @@ The end-to-end tests check most of these by trying to break them.
 - The attempt limit is kept in memory and counts by network address. Behind a reverse proxy, all clients would share one address.
 - Backups are stored on the same server as the data, so they do not help when the whole server is lost.
 - Database storage has no quota.
-- Docker's default address pools allow about 30 networks per server. Each application and each database uses one; an application from a Compose file uses two, and one more during a deployment.
+- Docker's default address pools allow about 30 networks per server. Each application and each database uses one; an application from a Compose file uses two, one more for services with data, and one more during a deployment.

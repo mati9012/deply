@@ -73,7 +73,7 @@ Główna usługa to ta z ustawień albo jedyna z `ports`. Gdy jest ich kilka, pi
 
 Ścieżka taka jak `./site` leży na jednym wolumenie aplikacji. Każde wdrożenie kopiuje tam pliki z repozytorium, a innych plików i właścicieli istniejących katalogów nie rusza, jak `git pull`. Wszystkie wersje mają te same pliki; po nieudanym wdrożeniu Deply kopiuje z powrotem pliki działającej wersji.
 
-Każda wersja ma własną sieć, więc stare i nowe usługi się nie mieszają. Usługi bez wolumenu startują obok starych, jak każda aplikacja. Usługa z wolumenem działa dalej między wersjami i dołącza do sieci nowej. Restartuje się tylko wtedy, gdy zmieni się jej obraz, ustawienia lub zmienne, bo dwie kopie nie mogą pisać do jednego wolumenu. Główna usługa z wolumenem restartuje się zawsze. Gdy nowa wersja zawiedzie, Deply przywraca poprzednią definicję. Nie cofnie jednak zmian, które nowa wersja zrobiła w danych.
+Każda wersja ma własną sieć, więc stare i nowe usługi się nie mieszają. Usługi bez wolumenu startują obok starych, jak każda aplikacja. Usługi, które przechowują dane, mają jedną sieć na całą aplikację, więc ich adresy się nie zmieniają. Taka usługa działa dalej między wersjami i dołącza do sieci nowej. Restartuje się tylko wtedy, gdy zmieni się jej obraz, ustawienia lub zmienne, bo dwie kopie nie mogą pisać do jednego wolumenu. Główna usługa z wolumenem restartuje się zawsze. Gdy nowa wersja zawiedzie, Deply przywraca poprzednią definicję. Nie cofnie jednak zmian, które nowa wersja zrobiła w danych.
 
 Plik i identyfikatory obrazów są zapisane przy wdrożeniu bez wartości zmiennych, więc przywrócona wersja używa obecnego środowiska.
 
