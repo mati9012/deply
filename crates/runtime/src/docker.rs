@@ -371,6 +371,10 @@ impl ContainerRuntime for DockerRuntime {
         self.ensure_stack_service(service).await
     }
 
+    async fn repair_service(&self, service: &StackService) -> Result<(), RuntimeError> {
+        self.repair_stack_service(service).await
+    }
+
     async fn stack_status(&self, id: DeploymentId) -> Result<Vec<ServiceStatus>, RuntimeError> {
         self.stack_statuses(id).await
     }

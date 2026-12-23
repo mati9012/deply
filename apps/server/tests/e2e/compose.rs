@@ -275,6 +275,10 @@ async fn a_stack_is_isolated_and_keeps_its_data() -> Result<()> {
     stack.crash_server().await?;
     let worker = container(&stack, "app", "-worker")?;
     docker(&["rm", "--force", &worker])?;
+    let database = container(&stack, "data", "-db")?;
+    let home = inspect(&database, "{{.HostConfig.NetworkMode}}")?;
+    docker(&["network", "disconnect", &home, &database])?;
+    docker(&["network", "connect", "--alias", "db", &home, &database])?;
     docker(&[
         "network",
         "create",
@@ -290,6 +294,7 @@ async fn a_stack_is_isolated_and_keeps_its_data() -> Result<()> {
         cookie,
     };
     assert_eq!(inspect(&worker, "{{.State.Running}}")?, "true");
+    assert_known_by_own_address(&database, &worker)?;
     assert!(
         docker(&[
             "network",

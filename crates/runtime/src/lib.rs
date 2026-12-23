@@ -227,6 +227,7 @@ pub trait ContainerRuntime: Send + Sync {
         kept: &[String],
     ) -> Result<(), RuntimeError>;
     async fn start_service(&self, service: &StackService) -> Result<(), RuntimeError>;
+    async fn repair_service(&self, service: &StackService) -> Result<(), RuntimeError>;
     async fn stack_status(&self, id: DeploymentId) -> Result<Vec<ServiceStatus>, RuntimeError>;
     async fn discard_services(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_unused_services(

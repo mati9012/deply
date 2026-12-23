@@ -306,6 +306,33 @@ impl DockerRuntime {
         Ok(())
     }
 
+    pub(super) async fn repair_stack_service(
+        &self,
+        service: &StackService,
+    ) -> Result<(), RuntimeError> {
+        if own_namespace(service).is_some() || !self.starts_alone(service) {
+            return Ok(());
+        }
+        let name = self.service_container(service);
+        let home = self.home_network(service);
+        let Some(container) = optional(self.docker.inspect_container(&name, None).await)? else {
+            return Ok(());
+        };
+        let address = container
+            .network_settings
+            .as_ref()
+            .and_then(|settings| settings.networks.as_ref())
+            .and_then(|networks| networks.get(&home))
+            .and_then(|network| network.ip_address.as_deref());
+        if !is_running(&container) || self.first_address(&name).await?.as_deref() == address {
+            return Ok(());
+        }
+        self.stop(&name, DATA_STOP_TIMEOUT_SECONDS).await?;
+        self.leave_networks(&name, &container, &home).await?;
+        self.docker.start_container(&name, None).await?;
+        self.join_networks(&name, service).await
+    }
+
     fn data_network(&self, id: ApplicationId) -> String {
         self.resource_name(&format!("data-{id}"))
     }

@@ -48,6 +48,8 @@ docker compose up --detach --wait
 set -a && source .env && set +a && cargo run -- server
 ```
 
+To keep Deply running on a server after you log out and after a reboot, build it with `cargo build --release --locked` and run `scripts/install-service.sh` instead of the last command. It installs a systemd user service that restarts Deply if it stops. Run both again to update.
+
 4. In another terminal, create a setup code and open the printed address in Chrome or Firefox. Safari may reject the secure session cookie on plain `http://localhost`:
 
 ```bash

@@ -48,6 +48,8 @@ docker compose up --detach --wait
 set -a && source .env && set +a && cargo run -- server
 ```
 
+Aby Deply działało na serwerze po wylogowaniu i po restarcie, zbuduj je przez `cargo build --release --locked` i zamiast ostatniego polecenia uruchom `scripts/install-service.sh`. Skrypt instaluje usługę użytkownika systemd, która wznawia Deply, gdy się zatrzyma. Aby zaktualizować Deply, uruchom oba polecenia ponownie.
+
 4. W drugim terminalu wygeneruj kod i otwórz wypisany adres w Chrome lub Firefoksie. Safari może odrzucić bezpieczne ciasteczko sesji na zwykłym `http://localhost`:
 
 ```bash
