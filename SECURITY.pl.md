@@ -37,7 +37,7 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 
 ## Znane ograniczenia
 
-- Buildy i aplikacje mają dostęp do internetu, a przez to do adresów osiągalnych z serwera, takich jak sieci prywatne i metadane chmury. Reguły firewalla doda installer. Do tego czasu nie wdrażaj niezaufanego kodu na serwerze z dostępem do wrażliwej sieci.
+- Buildy i aplikacje mają dostęp do całego internetu. `scripts/setup-firewall.sh` blokuje sieci prywatne i metadane chmury, w których mogą być klucze do konta; bez niego są osiągalne. Wyjątki wpisz w `~/.config/deply/allowed-networks`, po jednej sieci w wierszu, a po zmianie uruchom `~/.config/deply/firewall.sh`. Usługa w sieci hosta jest odcięta tylko od metadanych, a usługa `privileged` może usunąć te reguły.
 - Kontenery builda działają bez domyślnych profili seccomp i AppArmor, bo rootless BuildKit musi tworzyć przestrzenie nazw. Zewnętrzną granicą jest rootless Docker.
 - Kto kontroluje demona Dockera lub działa jako użytkownik Deply, odczyta sekrety aplikacji, bo kontenery potrzebują ich jawnie. Aplikacja może też wypisać własne sekrety w postaci, której Deply nie rozpozna.
 - Każdy lokalny użytkownik serwera może słuchać na portach od 80 wzwyż, bo wymaga tego rootless Docker.
