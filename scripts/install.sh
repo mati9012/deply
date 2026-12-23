@@ -69,7 +69,7 @@ find_address() {
 as_deply() {
     (
         cd "$home"
-        sudo -u "$DEPLY_USER" env HOME="$home" USER="$DEPLY_USER" \
+        sudo -u "$DEPLY_USER" env --ignore-environment HOME="$home" USER="$DEPLY_USER" \
             PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             XDG_RUNTIME_DIR="/run/user/$user_id" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$user_id/bus" \

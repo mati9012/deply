@@ -13,6 +13,7 @@ run_installer() {
     fi
 }
 
+sudo sed --in-place /^XDG_/d /etc/environment
 installer="${2:-dist/install.sh}"
 output="$(run_installer "$installer")"
 grep -q "Setup code:" <<< "$output"

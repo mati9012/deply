@@ -19,7 +19,7 @@ readonly DAEMON_CONFIG="$home/.config/docker/daemon.json"
 as_target() {
     (
         cd "$home"
-        sudo -u "$TARGET" env HOME="$home" USER="$TARGET" \
+        sudo -u "$TARGET" env --ignore-environment HOME="$home" USER="$TARGET" \
             PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             XDG_RUNTIME_DIR="/run/user/$user_id" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$user_id/bus" "$@"
@@ -43,7 +43,7 @@ sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$DOCKER_KEYRING
 echo "deb [arch=$(dpkg --print-architecture) signed-by=$DOCKER_KEYRING] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
     | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
 sudo apt-get update --quiet
-sudo apt-get install --yes --quiet \
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --quiet \
     containerd.io dbus-user-session docker-ce docker-ce-cli docker-ce-rootless-extras \
     docker-compose-plugin nftables slirp4netns uidmap
 
