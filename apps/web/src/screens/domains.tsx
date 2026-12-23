@@ -108,12 +108,15 @@ function ServerDomainCard({
   const [hostname, setHostname] = useState(domain?.hostname ?? "");
   const [isConfirming, setConfirming] = useState(false);
   const { isBusy, error, run } = useAction();
-  const save = (event: FormEvent) => {
-    event.preventDefault();
+  const testAddress = `${serverAddress.replaceAll(".", "-")}.sslip.io`;
+  const save = (chosen: string) =>
     run(async () => {
-      await put("/server/domain", { hostname: toHostname(hostname) });
+      await put("/server/domain", { hostname: toHostname(chosen) });
       reload();
     });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    save(hostname);
   };
   const discard = () =>
     run(async () => {
@@ -133,7 +136,7 @@ function ServerDomainCard({
           </span>
         )}
       </div>
-      <form className="domain-form" onSubmit={save}>
+      <form className="domain-form" onSubmit={submit}>
         <DomainInput
           isRequired
           label={server.title}
@@ -145,6 +148,19 @@ function ServerDomainCard({
           {domain && toHostname(hostname) === domain.hostname ? texts.checkNow : server.save}
         </button>
       </form>
+      {!domain && (
+        <div className="page-header">
+          <p className="muted">{server.testHint(testAddress)}</p>
+          <button
+            type="button"
+            className="button"
+            disabled={isBusy}
+            onClick={() => save(testAddress)}
+          >
+            {server.useTest}
+          </button>
+        </div>
+      )}
       {domain && !domain.is_verified && (
         <>
           <p className="muted">{texts.addRecord}</p>
