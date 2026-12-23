@@ -17,7 +17,7 @@ visitor ──> Caddy ──> application container (private network)
 | Crate | Responsibility |
 | --- | --- |
 | `core` | Identifiers, validated values, deployment state machine |
-| `auth` | Password hashing, tokens, setup codes, attempt limits |
+| `auth` | Password hashing, tokens, setup codes, two-factor codes, attempt limits |
 | `database` | Migrations and every SQL query |
 | `compose` | Reads Compose files and explains what cannot work |
 | `git` | GitHub App client, resolves a GitHub branch to a commit |
@@ -162,6 +162,7 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Secret key | A separate file readable only by Deply | A stolen database copy is useless without it |
 | Ports 80 and 443 | `ip_unprivileged_port_start=80` set by the setup script | Works with rootless Docker without firewall rules |
 | Installation | One script that downloads a release and verifies its Sigstore signature against the release workflow of this repository | A replaced file is refused even if the release page is taken over |
+| Two-factor login | Codes from an authenticator app, and `deply reset-two-factor` on the server for a lost phone | The owner always has SSH access, so there are no recovery codes to keep safe |
 | Database backups | On the server, encrypted with the secret key | No other service needed. They do not protect against losing the server; copies outside it come later |
 | Restoring a backup | The current state is always backed up first | A wrong choice can be undone |
 | License | AGPL-3.0-only | Hosted modifications stay open |

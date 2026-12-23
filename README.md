@@ -98,6 +98,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | POST | `/api/v1/auth/login` | Sign in |
 | POST | `/api/v1/auth/logout` | Sign out |
 | GET | `/api/v1/auth/session` | Current session |
+| POST | `/api/v1/auth/two-factor` | Start two-factor login; `/confirm` turns it on, `/disable` turns it off |
 | GET, POST | `/api/v1/projects` | List and create projects |
 | GET, POST | `/api/v1/projects/{id}/apps` | List and create applications |
 | GET | `/api/v1/apps` | All applications with status, usage and latest deployment |

@@ -46,6 +46,24 @@ export const en = {
     submit: "Sign in",
     firstTime: "First time here? Create the owner account",
   },
+  account: {
+    title: "Your account",
+    twoFactor: "Two-factor login",
+    on: "Two-factor login is on",
+    onHint:
+      "Signing in needs your password and a code from your phone. If you lose the phone, run deply reset-two-factor on the server.",
+    off: "Two-factor login is off",
+    offHint:
+      "Add a code from an authenticator app, such as Google Authenticator or 1Password. A stolen password is then not enough to sign in.",
+    enable: "Turn on",
+    scan: "Scan this code with your authenticator app.",
+    qrCode: "QR code for the authenticator app",
+    manual: "Or type this key into the app:",
+    code: "Code from the app",
+    codeHint: "6 digits, a new code every 30 seconds",
+    confirm: "Confirm",
+    disable: "Turn off",
+  },
   overview: {
     allRunning: "Everything is running",
     needsAttention: "Something needs your attention",
@@ -581,6 +599,10 @@ export const en = {
     nothing_to_back_up: "This application keeps no data in volumes.",
     unreachable: "Deply is not responding. Check your connection.",
     invalid_credentials: "The email or password is wrong.",
+    wrong_password: "The password is wrong.",
+    second_factor_required: "Enter the code from your authenticator app.",
+    invalid_second_factor: "The code is wrong or was already used. Wait for the next one.",
+    too_many_second_factors: "Too many codes were tried. Wait 15 minutes and try again.",
     invalid_setup_code:
       "The setup code is wrong or expired. Run deply setup on the server to get a new one.",
     unauthenticated: "Sign in to continue.",

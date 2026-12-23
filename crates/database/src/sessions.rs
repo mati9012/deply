@@ -4,7 +4,10 @@ use deply_core::{EmailAddress, UserId};
 use sqlx::{Executor, Postgres};
 use time::OffsetDateTime;
 
-use crate::{AuditEntry, AuditResult, Database, DatabaseError, SessionRecord, audit::insert_audit};
+use crate::{
+    AuditEntry, AuditResult, Database, DatabaseError, LoginRecord, SessionRecord,
+    audit::insert_audit,
+};
 
 const SESSION_LIFETIME: Duration = Duration::from_hours(7 * 24);
 const SESSION_IDLE_LIMIT: Duration = Duration::from_hours(24);
@@ -85,6 +88,7 @@ impl Database {
         Ok(SessionRecord {
             user_id,
             email: email.to_string(),
+            has_two_factor: false,
         })
     }
 
@@ -101,16 +105,14 @@ impl Database {
         .await?)
     }
 
-    pub async fn find_password_hash(
-        &self,
-        email: &str,
-    ) -> Result<Option<(UserId, String)>, DatabaseError> {
-        Ok(
-            sqlx::query_as("SELECT id, password_hash FROM users WHERE email = $1")
-                .bind(email)
-                .fetch_optional(&self.pool)
-                .await?,
+    pub async fn find_login(&self, email: &str) -> Result<Option<LoginRecord>, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT id AS user_id, email, password_hash, sealed_two_factor_secret
+             FROM users WHERE email = $1",
         )
+        .bind(email)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     pub async fn start_session(
@@ -149,7 +151,8 @@ impl Database {
                AND sessions.user_id = users.id
                AND sessions.expires_at > now()
                AND sessions.last_seen_at > $2
-             RETURNING users.id AS user_id, users.email",
+             RETURNING users.id AS user_id, users.email,
+                       users.sealed_two_factor_secret IS NOT NULL AS has_two_factor",
         )
         .bind(token_hash)
         .bind(OffsetDateTime::now_utc() - SESSION_IDLE_LIMIT)

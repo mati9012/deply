@@ -13,6 +13,7 @@ export type DeploymentStatus =
 
 export interface Session {
   email: string;
+  has_two_factor: boolean;
 }
 
 export interface Project {

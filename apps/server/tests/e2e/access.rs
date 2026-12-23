@@ -1,16 +1,26 @@
-use anyhow::{Result, ensure};
-use deply::{issue_setup_code, serve};
+use std::{
+    fmt::Write,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, ensure};
+use deply::{issue_setup_code, reset_two_factor, serve};
 use reqwest::{Method, StatusCode, header};
+use ring::hmac;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, time::sleep};
 use uuid::Uuid;
 
-use crate::harness::{OWNER_EMAIL, OWNER_PASSWORD, Stack, is_rootless, session_cookie};
+use crate::harness::{OWNER_EMAIL, OWNER_PASSWORD, Stack, is_rootless, session_cookie, text};
 
 const REGISTER: &str = "/api/v1/auth/register";
 const LOGIN: &str = "/api/v1/auth/login";
 const SESSION: &str = "/api/v1/auth/session";
 const PROJECTS: &str = "/api/v1/projects";
+const TWO_FACTOR: &str = "/api/v1/auth/two-factor";
+const CONFIRM: &str = "/api/v1/auth/two-factor/confirm";
+const DISABLE: &str = "/api/v1/auth/two-factor/disable";
+const WRONG_PASSWORD: &str = "wrong horse battery staple";
 
 fn registration(code: &str) -> Value {
     json!({ "setup_code": code, "email": OWNER_EMAIL, "password": OWNER_PASSWORD })
@@ -49,7 +59,10 @@ async fn owner_account_is_created_once_and_only_with_a_valid_code() -> Result<()
     assert_eq!(rejected, StatusCode::FORBIDDEN);
 
     let owner = stack.register().await?;
-    assert_eq!(owner.get(SESSION).await?, json!({ "email": OWNER_EMAIL }));
+    assert_eq!(
+        owner.get(SESSION).await?,
+        json!({ "email": OWNER_EMAIL, "has_two_factor": false })
+    );
     let mut output = Vec::new();
     issue_setup_code(stack.config()?, &mut output).await?;
     assert_eq!(
@@ -240,5 +253,137 @@ async fn unsafe_server_configurations_do_not_start() -> Result<()> {
         let rootful = serve(config, listener, std::future::pending()).await;
         assert!(rootful.is_err_and(|error| error.to_string().contains("rootless")));
     }
+    Ok(())
+}
+
+fn code_after(secret: &str, steps: u64) -> Result<String> {
+    let mut bits = String::new();
+    for character in secret.chars() {
+        let value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+            .find(character)
+            .context("not base32")?;
+        write!(bits, "{value:05b}")?;
+    }
+    let key: Vec<u8> = (0..bits.len() / 8)
+        .map(|index| u8::from_str_radix(&bits[index * 8..index * 8 + 8], 2))
+        .collect::<Result<_, _>>()?;
+    let step = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() / 30 + steps;
+    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key);
+    let digest = hmac::sign(&key, &step.to_be_bytes());
+    let digest = digest.as_ref();
+    let offset = usize::from(digest[19] & 15);
+    let number = u32::from_be_bytes(digest[offset..offset + 4].try_into()?) & 0x7fff_ffff;
+    Ok(format!("{:06}", number % 1_000_000))
+}
+
+async fn error(stack: &Stack, path: &str, cookie: Option<&str>, body: &Value) -> Result<String> {
+    let origin = stack.url("");
+    let mut headers = vec![("origin", origin.as_str())];
+    headers.extend(cookie.map(|cookie| ("cookie", cookie)));
+    let response = stack.send(Method::POST, path, &headers, Some(body)).await?;
+    if response.status().is_success() {
+        return Ok(String::new());
+    }
+    let body: Value = response.json().await?;
+    text(&body["error"], "code")
+}
+
+fn with_code(password: &str, code: &str) -> Value {
+    json!({ "email": OWNER_EMAIL, "password": password, "code": code })
+}
+
+async fn enable_two_factor(stack: &Stack) -> Result<(String, String)> {
+    let owner = stack.register().await?;
+    let cookie = Some(owner.cookie.as_str());
+    let password = json!({ "password": OWNER_PASSWORD });
+    let wrong = json!({ "password": WRONG_PASSWORD });
+    assert_eq!(
+        error(stack, TWO_FACTOR, None, &password).await?,
+        "unauthenticated"
+    );
+    assert_eq!(
+        error(stack, TWO_FACTOR, cookie, &wrong).await?,
+        "wrong_password"
+    );
+    let login = credentials(OWNER_PASSWORD);
+    let other = stack.send(Method::POST, LOGIN, &[], Some(&login)).await?;
+    let other = session_cookie(&other)?;
+
+    let enrollment = owner.create(TWO_FACTOR, &password).await?;
+    let secret = text(&enrollment, "secret")?;
+    assert!(text(&enrollment, "qr_path")?.starts_with('M'));
+    let guess = json!({ "code": "00000" });
+    assert_eq!(
+        error(stack, CONFIRM, cookie, &guess).await?,
+        "invalid_second_factor"
+    );
+    assert_eq!(error(stack, LOGIN, None, &login).await?, "");
+
+    let code = json!({ "code": code_after(&secret, 0)? });
+    assert_eq!(error(stack, CONFIRM, cookie, &code).await?, "");
+    assert_eq!(owner.get(SESSION).await?["has_two_factor"], true);
+    let signed_out = status(stack, Method::GET, SESSION, &[("cookie", &other)], None).await?;
+    assert_eq!(signed_out, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        error(stack, TWO_FACTOR, cookie, &password).await?,
+        "already_exists"
+    );
+    let stored = stack.query("SELECT encode(sealed_two_factor_secret, 'escape') FROM users")?;
+    assert!(!stored.is_empty() && !stored.contains(&secret));
+    Ok((owner.cookie.clone(), secret))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stolen_password_is_not_enough_with_two_factor_login() -> Result<()> {
+    let mut stack = Stack::start().await?;
+    let (cookie, secret) = enable_two_factor(&stack).await?;
+    stack.crash_server().await?;
+    stack.start_server().await?;
+
+    let only_password = credentials(OWNER_PASSWORD);
+    assert_eq!(
+        error(&stack, LOGIN, None, &only_password).await?,
+        "second_factor_required"
+    );
+    let next = code_after(&secret, 1)?;
+    assert_eq!(
+        error(&stack, LOGIN, None, &with_code(WRONG_PASSWORD, &next)).await?,
+        "invalid_credentials"
+    );
+    let valid = with_code(OWNER_PASSWORD, &next);
+    assert_eq!(error(&stack, LOGIN, None, &valid).await?, "");
+    assert_eq!(
+        error(&stack, LOGIN, None, &valid).await?,
+        "invalid_second_factor"
+    );
+    let removal = json!({ "password": OWNER_PASSWORD, "code": next });
+    assert_eq!(
+        error(&stack, DISABLE, Some(&cookie), &removal).await?,
+        "invalid_second_factor"
+    );
+    stack.crash_server().await?;
+    stack.start_server().await?;
+
+    let wrong = with_code(OWNER_PASSWORD, "00000");
+    for _ in 0..10 {
+        assert_eq!(
+            error(&stack, LOGIN, None, &wrong).await?,
+            "invalid_second_factor"
+        );
+    }
+    assert_eq!(
+        error(&stack, LOGIN, None, &wrong).await?,
+        "too_many_attempts"
+    );
+    sleep(Duration::from_secs(61)).await;
+    assert_eq!(
+        error(&stack, LOGIN, None, &valid).await?,
+        "too_many_second_factors"
+    );
+
+    reset_two_factor(stack.config()?, &mut Vec::new()).await?;
+    let signed_out = status(&stack, Method::GET, SESSION, &[("cookie", &cookie)], None).await?;
+    assert_eq!(signed_out, StatusCode::UNAUTHORIZED);
+    assert_eq!(error(&stack, LOGIN, None, &only_password).await?, "");
     Ok(())
 }

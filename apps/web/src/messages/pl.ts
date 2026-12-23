@@ -48,6 +48,24 @@ export const pl: Messages = {
     submit: "Zaloguj się",
     firstTime: "Pierwszy raz? Utwórz konto właściciela",
   },
+  account: {
+    title: "Twoje konto",
+    twoFactor: "Logowanie dwuskładnikowe",
+    on: "Logowanie dwuskładnikowe jest włączone",
+    onHint:
+      "Logowanie wymaga hasła i kodu z telefonu. Jeśli zgubisz telefon, uruchom na serwerze deply reset-two-factor.",
+    off: "Logowanie dwuskładnikowe jest wyłączone",
+    offHint:
+      "Dodaj kod z aplikacji uwierzytelniającej, np. Google Authenticator lub 1Password. Wtedy skradzione hasło nie wystarczy do zalogowania.",
+    enable: "Włącz",
+    scan: "Zeskanuj ten kod aplikacją uwierzytelniającą.",
+    qrCode: "Kod QR dla aplikacji uwierzytelniającej",
+    manual: "Albo wpisz w aplikacji ten klucz:",
+    code: "Kod z aplikacji",
+    codeHint: "6 cyfr, co 30 sekund nowy kod",
+    confirm: "Potwierdź",
+    disable: "Wyłącz",
+  },
   overview: {
     allRunning: "Wszystko działa",
     needsAttention: "Coś wymaga Twojej uwagi",
@@ -578,6 +596,10 @@ export const pl: Messages = {
     nothing_to_back_up: "Ta aplikacja nie zapisuje danych na wolumenach.",
     unreachable: "Deply nie odpowiada. Sprawdź połączenie.",
     invalid_credentials: "E-mail lub hasło są nieprawidłowe.",
+    wrong_password: "Hasło jest nieprawidłowe.",
+    second_factor_required: "Podaj kod z aplikacji uwierzytelniającej.",
+    invalid_second_factor: "Kod jest nieprawidłowy albo już użyty. Poczekaj na następny.",
+    too_many_second_factors: "Za dużo prób podania kodu. Odczekaj 15 minut i spróbuj ponownie.",
     invalid_setup_code:
       "Kod jest błędny albo wygasł. Uruchom deply setup na serwerze, aby dostać nowy.",
     unauthenticated: "Zaloguj się, aby kontynuować.",

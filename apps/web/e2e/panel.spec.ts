@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import {
   EMAIL,
@@ -21,6 +22,19 @@ function publish(dockerfile: string) {
   execFileSync("docker", ["exec", "--interactive", container, "publish", "user/web", "main"], {
     input: dockerfile,
   });
+}
+
+function codeAfter(secret: string, steps: number): string {
+  const bits = [...secret]
+    .map((letter) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(letter))
+    .map((value) => value.toString(2).padStart(5, "0"))
+    .join("");
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)));
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + steps));
+  const digest = createHmac("sha1", key).update(step).digest();
+  const number = digest.readUInt32BE((digest[19] ?? 0) & 15) & 0x7fffffff;
+  return String(number % 1_000_000).padStart(6, "0");
 }
 
 test("the owner sets up the server and manages an application", async ({ page, context }) => {
@@ -197,6 +211,21 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await expectNoHorizontalOverflow(page);
   });
 
+  let secret = "";
+  await test.step("turns on two-factor login", async () => {
+    await button("Menu").click();
+    await page.getByRole("link", { name: EMAIL }).click();
+    await page.getByLabel("Hasło").fill(PASSWORD);
+    await button("Włącz").click();
+    await expect(page.getByRole("img", { name: /^Kod QR/ })).toBeVisible();
+    secret = (await page.locator("code").textContent()) ?? "";
+    await snapshot(page, "two-factor");
+    await expectNoHorizontalOverflow(page);
+    await page.getByLabel("Kod z aplikacji").fill(codeAfter(secret, 0));
+    await button("Potwierdź").click();
+    await expect(page.getByText("Logowanie dwuskładnikowe jest włączone")).toBeVisible();
+  });
+
   await test.step("signs out and in again", async () => {
     await button("Menu").click();
     await button("Wyloguj").click();
@@ -208,7 +237,13 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await expect(page.getByRole("alert")).toContainText("nieprawidłowe");
     await page.getByLabel("Hasło").fill(PASSWORD);
     await button("Zaloguj się").click();
-    await expect(heading("Wdrożenia")).toBeVisible();
+    await page.getByLabel("Kod z aplikacji").fill("12345");
+    await button("Zaloguj się").click();
+    await expect(heading("Zaloguj się")).toBeVisible();
+    await page.getByLabel("Kod z aplikacji").fill(codeAfter(secret, 1));
+    await snapshot(page, "login-code");
+    await button("Zaloguj się").click();
+    await expect(heading("Twoje konto")).toBeVisible();
   });
 
   expect(problems).toEqual([]);

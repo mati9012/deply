@@ -16,6 +16,7 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | --- | --- |
 | Taking over a fresh server | Registration needs a 60-bit code created on the server. It works once, for 10 minutes and 5 attempts. The API listens only on a loopback address. |
 | Password theft and guessing | Argon2id, 10 attempts per minute per address, the same work for unknown emails |
+| Login with a stolen password | Optional two-factor login with codes from an authenticator app. A code works once, the whole account allows 10 tries in 15 minutes, and turning it on ends the other sessions |
 | Session theft | Random 256-bit tokens stored as SHA-256, `__Host-` cookies with `HttpOnly`, `Secure` and `SameSite=Strict`, 24-hour idle and 7-day total limits |
 | CSRF and DNS rebinding | `Origin`, `Sec-Fetch-Site` and `Host` checks on requests |
 | Server-side request forgery | Repositories are `owner/name` on github.com only. Redirects are never followed. |

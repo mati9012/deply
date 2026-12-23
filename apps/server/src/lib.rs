@@ -42,7 +42,7 @@ pub async fn serve(
         Proxy::new(runtime, config.proxy_port, config.public_access)?,
         events.clone(),
         Vault {
-            secret_key,
+            secret_key: secret_key.clone(),
             backup_directory: config.backup_directory,
         },
         config.resolver,
@@ -53,6 +53,7 @@ pub async fn serve(
         Arc::clone(&engine),
         events,
         Arc::clone(&monitor),
+        secret_key,
         &config.public_url,
         config.proxy_port,
     )?);
@@ -89,5 +90,15 @@ pub async fn issue_setup_code(config: Config, output: &mut impl Write) -> Result
     } else {
         writeln!(output, "This server already has an owner account.")?;
     }
+    Ok(())
+}
+
+pub async fn reset_two_factor(config: Config, output: &mut impl Write) -> Result<()> {
+    let database = Database::connect(config.database).await?;
+    database.reset_two_factor().await?;
+    writeln!(
+        output,
+        "Two-factor login is off and everyone is signed out. Sign in with the password and turn it on again."
+    )?;
     Ok(())
 }

@@ -70,7 +70,9 @@ export function Layout({ session, onSignedOut }: { session: Session; onSignedOut
           </nav>
           <ServerCard />
           <div className="account">
-            <span className="account-email">{session.email}</span>
+            <NavLink to="/account" className="account-email" onClick={close}>
+              {session.email}
+            </NavLink>
             <LanguageSwitch />
             <button
               type="button"

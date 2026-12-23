@@ -11,7 +11,9 @@ use deply_database::{AuditEntry, AuditResult, DatabaseError, NewSession, Session
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ApiState, cookie, error::ApiError, extract::JsonBody};
+use crate::{
+    ApiState, cookie, error::ApiError, extract::JsonBody, two_factor::require_second_factor,
+};
 
 type SessionCookie = [(HeaderName, HeaderValue); 1];
 
@@ -28,6 +30,7 @@ pub struct Registration {
 pub struct Credentials {
     email: String,
     password: String,
+    code: Option<String>,
 }
 
 pub async fn register(
@@ -60,7 +63,7 @@ pub async fn register(
     Ok((
         StatusCode::CREATED,
         set_cookie(cookie::store(&token))?,
-        Json(describe(&session.email)),
+        Json(describe(&session.email, session.has_two_factor)),
     ))
 }
 
@@ -71,21 +74,22 @@ pub async fn login(
     JsonBody(credentials): JsonBody<Credentials>,
 ) -> Result<(SessionCookie, Json<Value>), ApiError> {
     let email = normalize_email(&credentials.email);
-    let user = state.database.find_password_hash(&email).await?;
-    let (user_id, stored_hash) = user.unzip();
+    let login = state.database.find_login(&email).await?;
+    let stored_hash = login.as_ref().map(|login| login.password_hash.clone());
     let is_valid = match Password::try_from(credentials.password) {
         Ok(password) => state.hasher.verify(password, stored_hash).await?,
         Err(_) => false,
     };
-    let (true, Some(user_id)) = (is_valid, user_id) else {
+    let Some(login) = login.filter(|_| is_valid) else {
         record_rejection(&state, "auth.login", address.ip()).await?;
         return Err(ApiError::InvalidCredentials);
     };
+    require_second_factor(&state, &login, credentials.code.as_deref(), address.ip()).await?;
     let token = generate_session_token().map_err(|_| ApiError::Internal)?;
     state
         .database
         .start_session(
-            user_id,
+            login.user_id,
             NewSession {
                 token_hash: &hash_token(token.expose()),
                 replaced_token_hash: cookie::session_token(&headers).map(hash_token).as_deref(),
@@ -93,7 +97,8 @@ pub async fn login(
             },
         )
         .await?;
-    Ok((set_cookie(cookie::store(&token))?, Json(describe(&email))))
+    let session = describe(&login.email, login.sealed_two_factor_secret.is_some());
+    Ok((set_cookie(cookie::store(&token))?, Json(session)))
 }
 
 pub async fn logout(
@@ -111,11 +116,11 @@ pub async fn logout(
 }
 
 pub async fn session(Extension(session): Extension<SessionRecord>) -> Json<Value> {
-    Json(describe(&session.email))
+    Json(describe(&session.email, session.has_two_factor))
 }
 
-fn describe(email: &str) -> Value {
-    json!({ "email": email })
+fn describe(email: &str, has_two_factor: bool) -> Value {
+    json!({ "email": email, "has_two_factor": has_two_factor })
 }
 
 fn normalize_email(email: &str) -> String {
@@ -126,7 +131,7 @@ fn set_cookie(value: Option<HeaderValue>) -> Result<SessionCookie, ApiError> {
     Ok([(header::SET_COOKIE, value.ok_or(ApiError::Internal)?)])
 }
 
-async fn record_rejection(
+pub async fn record_rejection(
     state: &ApiState,
     action: &'static str,
     ip: IpAddr,

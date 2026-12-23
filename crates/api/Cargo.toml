@@ -19,6 +19,7 @@ deply-deployment.workspace = true
 deply-monitoring.workspace = true
 deply-secrets.workspace = true
 futures-util.workspace = true
+qrcodegen.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
