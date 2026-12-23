@@ -82,5 +82,8 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh" -o install.sh
-          scripts/check-installer.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" install.sh
+          curl -fsSL "$RELEASE/install.sh" -o install.sh
+          scripts/check-tampered-release.sh "$RELEASE" install.sh
+          scripts/check-installer.sh "$RELEASE" install.sh
+        env:
+          RELEASE: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}
