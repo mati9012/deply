@@ -37,7 +37,7 @@ The end-to-end tests check most of these by trying to break them.
 
 ## Known limits
 
-- Builds and applications can reach the whole internet. `scripts/setup-firewall.sh` blocks private networks and cloud metadata, where keys to the cloud account may be kept; without it they are reachable. Exceptions go to `~/.config/deply/allowed-networks`, one network per line; run `~/.config/deply/firewall.sh` after a change. A service on the host network is only kept away from the metadata, and a `privileged` one can remove the rules.
+- Builds and applications can reach the whole internet. `scripts/setup-firewall.sh` blocks private networks and cloud metadata, where keys to the cloud account may be kept; without it they are reachable. Exceptions go to `~/.config/deply/allowed-networks`, one network per line; run `~/.config/deply/firewall.sh` after a change. The rules do not cover a service with `network_mode: host`, which uses the network of the server itself, and a service with the Docker socket can get around them.
 - Build containers run without the default seccomp and AppArmor profiles because rootless BuildKit needs to create namespaces. Rootless Docker is the outer boundary.
 - Anyone who controls the Docker daemon or runs as the Deply user can read application secrets, because containers need them in plain text. An application can also print its own secrets in a form Deply does not recognise.
 - Every local user of the server can listen on ports from 80 up, because rootless Docker needs it.

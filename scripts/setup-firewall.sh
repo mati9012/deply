@@ -48,12 +48,6 @@ table inet deply {
         } reject
         ip6 daddr { fc00::/7, fe80::/10 } reject
     }
-    chain output {
-        type filter hook output priority -10; policy accept;
-        oifname != "$interface" accept
-        $exceptions
-        ip daddr { 168.63.129.16/32, 169.254.0.0/16 } reject
-    }
 }
 RULES
 FIREWALL

@@ -39,10 +39,6 @@ reaches "$address" "$PORT"
 scripts/setup-firewall.sh
 expect_blocked "$address" "$PORT"
 expect_blocked 169.254.169.254 80
-if docker run --rm --network host "$image" timeout 5 nc -z 169.254.169.254 80; then
-    echo "A container on the host network reached the metadata." >&2
-    exit 1
-fi
 reaches github.com 443
 reaches firewall-neighbour 5000
 
