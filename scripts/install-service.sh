@@ -23,7 +23,9 @@ chmod 600 .env
 XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export XDG_RUNTIME_DIR
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
-sudo loginctl enable-linger "$USER"
+if [[ ! -e /var/lib/systemd/linger/$USER ]]; then
+    sudo loginctl enable-linger "$USER"
+fi
 docker compose up --detach --wait
 
 mkdir -p "$(dirname "$INSTALLED")" "$UNIT_DIRECTORY"
