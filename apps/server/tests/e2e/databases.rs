@@ -7,7 +7,8 @@ use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use crate::{
-    harness::{Owner, Stack, docker, text},
+    compose::{container, create},
+    harness::{Owner, Stack, docker, text, website},
     panel::run_browser_test,
 };
 
@@ -338,4 +339,68 @@ async fn databases_are_private_and_backups_bring_data_back() -> Result<()> {
     }
     assert!(!audit.contains(password));
     run_browser_test(&stack, "databases", &[]).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compose_services_use_a_database_from_the_panel() -> Result<()> {
+    const QUERY: &str = "exec psql \"$URL\" --tuples-only --no-align --command \"$0\"";
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let image = Stack::postgres_image()?;
+    let compose = format!(
+        "
+services:
+  web: {{build: ., ports: ['3000']}}
+  worker: {{image: '{image}', entrypoint: [sleep, '3600'], environment: {{URL: '${{DATABASE_URL}}'}}}}
+  other: {{image: '{image}', entrypoint: [sleep, '3600']}}
+"
+    );
+    stack.publish_files(
+        "user/shop",
+        &[("Dockerfile", &website("v1")), ("compose.yml", &compose)],
+    )?;
+    let application = create(&owner, &json!({ "main_service": "web" })).await?;
+    let id = text(&application, "id")?;
+    let project = text(&application, "project_id")?;
+    let databases = format!("/api/v1/projects/{project}/databases");
+    let database = owner
+        .create(&databases, &json!({ "name": "shop-db" }))
+        .await?;
+    let path = format!("/api/v1/databases/{}", text(&database, "id")?);
+    wait_for(&owner, &path, |found| found["state"] == "running").await?;
+    let connect = format!("{path}/apps/{id}");
+    let connected = owner.call(Method::PUT, &connect, None).await?;
+    assert_eq!(connected.status(), StatusCode::NO_CONTENT);
+
+    owner.deploy_live(&id).await?;
+    let worker = container(&stack, "app", "-worker")?;
+    docker(&[
+        "exec",
+        &worker,
+        "sh",
+        "-c",
+        QUERY,
+        &format!("CREATE TABLE notes AS SELECT '{MARKER}' AS body"),
+    ])?;
+    let environment = docker(&["inspect", "--format", "{{.Config.Env}}", &worker])?;
+    let url = environment
+        .trim_matches(['[', ']'])
+        .split(' ')
+        .find_map(|variable| variable.strip_prefix("URL="))
+        .context("no database address")?
+        .to_owned();
+    let other = container(&stack, "app", "-other")?;
+    let environment = docker(&["inspect", "--format", "{{.Config.Env}}", &other])?;
+    assert!(!environment.contains("postgres://"), "{environment}");
+    let refused = docker(&["exec", &other, "psql", &url, "--command", "SELECT 1"]);
+    let refused = refused
+        .err()
+        .context("another service reached the database")?;
+    assert!(format!("{refused}").contains("could not translate host name"));
+
+    owner.deploy_live(&id).await?;
+    let worker = container(&stack, "app", "-worker")?;
+    let kept = docker(&["exec", &worker, "sh", "-c", QUERY, "SELECT body FROM notes"])?;
+    assert_eq!(kept, MARKER);
+    Ok(())
 }

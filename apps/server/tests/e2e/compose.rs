@@ -111,7 +111,7 @@ async fn set_password(owner: &Owner<'_>, application_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn container(stack: &Stack, role: &str, ending: &str) -> Result<String> {
+pub fn container(stack: &Stack, role: &str, ending: &str) -> Result<String> {
     let containers = stack.containers(role)?;
     containers
         .iter()
@@ -128,7 +128,7 @@ fn identity(container: &str) -> Result<String> {
     inspect(container, "{{.Id}} {{.State.StartedAt}}")
 }
 
-fn run_sql(database: &str, sql: &str) -> Result<String> {
+pub fn run_sql(database: &str, sql: &str) -> Result<String> {
     docker(&[
         "exec",
         database,
