@@ -50,6 +50,7 @@ jobs:
         working-directory: apps/web
       - run: cargo test --package deply --test e2e --locked -- --test-threads=4
       - run: scripts/check-compose.sh
+      - run: cargo build --locked && scripts/check-service.sh
 
   dependencies:
     name: Dependencies

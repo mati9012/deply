@@ -125,7 +125,7 @@ Containers are measured every 10 seconds. The last hour stays in memory and is l
 
 ## Recovery
 
-On start, Deply puts interrupted jobs back in the queue, removes unfinished containers, starts missing live applications and reloads the Caddy routes. A PostgreSQL lock allows only one server per database.
+On start, Deply puts interrupted jobs back in the queue, removes unfinished containers, starts missing live applications and reloads the Caddy routes. After a reboot Docker may give a service that keeps data its addresses in a different order; Deply notices this and starts the service again on its own network first. On a server Deply runs as a systemd user service installed by `scripts/install-service.sh`. A PostgreSQL lock allows only one server per database.
 
 ## Decisions
 

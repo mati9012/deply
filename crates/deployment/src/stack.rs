@@ -443,12 +443,11 @@ impl DeploymentEngine {
             let is_present = running
                 .iter()
                 .any(|other| other.name == service.name && other.state != ServiceState::Crashed);
-            if is_present {
-                continue;
-            }
-            for dependency in &service.dependencies {
-                self.wait_for(start.deployment_id, &service.name, dependency)
-                    .await?;
+            if !is_present {
+                for dependency in &service.dependencies {
+                    self.wait_for(start.deployment_id, &service.name, dependency)
+                        .await?;
+                }
             }
             let image_id = release.images.get(&service.name).cloned();
             let service = StackService {
@@ -472,6 +471,10 @@ impl DeploymentEngine {
                     .filter(|live| *live != start.deployment_id),
                 service,
             };
+            if is_present {
+                self.runtime.repair_service(&service).await?;
+                continue;
+            }
             self.runtime.release_volumes(&service, &kept).await?;
             self.runtime.start_service(&service).await?;
         }

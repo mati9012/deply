@@ -125,7 +125,7 @@ Kontenery są mierzone co 10 sekund. Ostatnia godzina jest w pamięci i znika po
 
 ## Odtwarzanie
 
-Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone kontenery, uruchamia brakujące aplikacje i ładuje trasy Caddy. Blokada w PostgreSQL pozwala na jeden serwer na bazę.
+Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone kontenery, uruchamia brakujące aplikacje i ładuje trasy Caddy. Po restarcie serwera Docker może nadać usłudze z danymi adresy w innej kolejności; Deply to wykrywa i uruchamia ją ponownie, najpierw w jej własnej sieci. Na serwerze Deply działa jako usługa użytkownika systemd, którą instaluje `scripts/install-service.sh`. Blokada w PostgreSQL pozwala na jeden serwer na bazę.
 
 ## Decyzje
 

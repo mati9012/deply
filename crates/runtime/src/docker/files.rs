@@ -1,15 +1,19 @@
-use std::{io, pin::pin};
+use std::{
+    io::{self, Read},
+    net::Ipv4Addr,
+    pin::pin,
+};
 
 use bollard::{
     body_full,
     errors::Error as DockerError,
     models::{ContainerCreateBody, HostConfig, Mount, MountType},
-    query_parameters::UploadToContainerOptionsBuilder,
+    query_parameters::{DownloadFromContainerOptionsBuilder, UploadToContainerOptionsBuilder},
 };
 use bytes::Bytes;
 use deply_compose::FileContent;
 use deply_core::{ApplicationId, DeploymentId, Failure};
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 
 use super::{
     DockerRuntime,
@@ -18,6 +22,7 @@ use super::{
 use crate::{BuildSource, FileKind, PlacedFile, RuntimeError};
 
 const PLACE_FILES: &str = include_str!("place-files.sh");
+const MAX_HOSTS_ARCHIVE: usize = 64 * 1024;
 const INCOMING_DIRECTORY: &str = "/mnt";
 
 impl DockerRuntime {
@@ -120,6 +125,38 @@ impl DockerRuntime {
             .upload_to_container(container, Some(options), body_full(archive))
             .await?)
     }
+
+    pub(super) async fn first_address(
+        &self,
+        container: &str,
+    ) -> Result<Option<String>, RuntimeError> {
+        let options = DownloadFromContainerOptionsBuilder::new()
+            .path("/etc/hosts")
+            .build();
+        let mut chunks = pin!(
+            self.docker
+                .download_from_container(container, Some(options))
+        );
+        let mut archive = Vec::new();
+        while archive.len() < MAX_HOSTS_ARCHIVE
+            && let Some(chunk) = chunks.try_next().await?
+        {
+            archive.extend_from_slice(&chunk);
+        }
+        Ok(own_address(&archive))
+    }
+}
+
+fn own_address(archive: &[u8]) -> Option<String> {
+    let mut hosts = String::new();
+    let mut archive = tar::Archive::new(archive);
+    let mut file = archive.entries().ok()?.next()?.ok()?;
+    file.read_to_string(&mut hosts).ok()?;
+    hosts
+        .lines()
+        .filter_map(|line| line.split_whitespace().next()?.parse::<Ipv4Addr>().ok())
+        .find(|address| !address.is_loopback())
+        .map(|address| address.to_string())
 }
 
 fn archive(contents: &[FileContent]) -> io::Result<Bytes> {
