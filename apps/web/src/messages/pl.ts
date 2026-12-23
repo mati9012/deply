@@ -145,7 +145,8 @@ export const pl: Messages = {
     servingTraffic: "Obsługuje ruch",
     restore: "Przywróć",
     open: "Otwórz",
-    note: "Obrazy wcześniejszych wersji zostają na serwerze, więc przywrócenie pomija build.",
+    note: "Obrazy 3 ostatnich wersji zostają na serwerze, więc przywrócenie pomija build. Starsze są usuwane, żeby zwolnić dysk.",
+    removed: "Obraz usunięty",
     restored: "Przywrócona",
     restoreTitle: (version) => `Przywrócić wersję ${version}?`,
     liveNow: "Teraz aktywna",
@@ -520,6 +521,10 @@ export const pl: Messages = {
     health_check_failed: {
       title: "Aplikacja nie przeszła health checku.",
       hint: "Sprawdź, czy nasłuchuje na ustawionym porcie na wszystkich interfejsach i czy ścieżka health checku istnieje. Jeśli aplikacja nie ma takiej strony, ustaw w ustawieniach ścieżkę /.",
+    },
+    disk_full: {
+      title: "Na serwerze kończy się miejsce",
+      hint: "Usuń niepotrzebne pliki lub obrazy albo powiększ dysk. Potem wdróż ponownie.",
     },
     image_too_large: {
       title: "Obraz jest za duży.",

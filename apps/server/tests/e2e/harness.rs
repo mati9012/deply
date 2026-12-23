@@ -36,6 +36,7 @@ pub struct Stack {
     pub proxy_port: u16,
     pub public_access: Option<PublicAccess>,
     pub resolver: Resolver,
+    pub minimum_free_bytes: u64,
     postgres_port: u16,
     git_port: u16,
     pub github: FakeGitHub,
@@ -53,6 +54,7 @@ impl Stack {
             proxy_port: free_port().await?,
             public_access: None,
             resolver: Resolver::default(),
+            minimum_free_bytes: 0,
             postgres_port: free_port().await?,
             git_port: free_port().await?,
             server: None,
@@ -156,6 +158,7 @@ impl Stack {
                 instance: self.instance.clone(),
                 socket: docker_socket()?,
                 allows_rootful_docker: true,
+                minimum_free_bytes: self.minimum_free_bytes,
             },
         })
     }

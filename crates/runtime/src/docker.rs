@@ -1,5 +1,6 @@
 mod build;
 mod files;
+mod images;
 mod stack;
 mod volumes;
 
@@ -68,6 +69,8 @@ pub struct DockerRuntime {
     is_rootless: bool,
     socket: PathBuf,
     server_nano_cpus: i64,
+    data_directory: PathBuf,
+    minimum_free_bytes: u64,
 }
 
 impl DockerRuntime {
@@ -95,6 +98,11 @@ impl DockerRuntime {
             is_rootless,
             socket: config.socket,
             server_nano_cpus,
+            data_directory: info
+                .docker_root_dir
+                .unwrap_or_else(|| "/".to_owned())
+                .into(),
+            minimum_free_bytes: config.minimum_free_bytes,
         })
     }
 
@@ -569,6 +577,14 @@ impl ContainerRuntime for DockerRuntime {
             }
         }
         self.remove_unused_networks(live).await
+    }
+
+    async fn remove_unused_images(
+        &self,
+        used: &[String],
+        replaced: &[String],
+    ) -> Result<(), RuntimeError> {
+        self.remove_images_except(used, replaced).await
     }
 
     async fn back_up_volumes(

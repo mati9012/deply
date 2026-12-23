@@ -48,7 +48,7 @@ The end-to-end tests check most of these by trying to break them.
 - Values of `configs` and `secrets` are written into the container and stay there until it is removed.
 - Volumes of a Compose file are backed up only on demand, have no size limit and stay on the server after the service is removed.
 - A Dockerfile can read the token of its own repository during the build. The token reads only that repository. After a cancelled build it is not revoked and expires within an hour.
-- Build disk usage has no quota and old images are not removed yet.
+- A build has no quota of its own. Builds and downloads of images stop when the server has less than 2 GB of free disk space.
 - The attempt limit is kept in memory and counts by network address. Behind a reverse proxy, all clients would share one address.
 - Backups are stored on the same server as the data, so they do not help when the whole server is lost. Download the ones you need.
 - A downloaded backup is not encrypted. It contains all the data, including passwords and keys the application stores.

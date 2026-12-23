@@ -274,7 +274,7 @@ impl Database {
         ip: IpAddr,
     ) -> Result<DeploymentRecord, DatabaseError> {
         let restored = self.find_deployment(id).await?;
-        if restored.status != DeploymentStatus::Successful {
+        if restored.status != DeploymentStatus::Successful || restored.image_id.is_none() {
             return Err(DatabaseError::StaleDeployment);
         }
         let requested = self

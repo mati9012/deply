@@ -86,6 +86,7 @@ export interface Deployment {
   status: DeploymentStatus;
   commit_sha: string | null;
   commit_message: string | null;
+  image_id: string | null;
   failed_stage: DeploymentStatus | null;
   failure_code: string | null;
   failure_message: string | null;

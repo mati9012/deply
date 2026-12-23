@@ -131,6 +131,10 @@ Limit CPU większy niż liczba rdzeni serwera jest do niej obniżany, więc Depl
 
 Kontenery są mierzone co 10 sekund. Ostatnia godzina jest w pamięci i znika po restarcie Deply.
 
+## Miejsce na dysku
+
+Po każdym wdrożeniu i przy starcie Deply usuwa niepotrzebne już obrazy, które zbudował. Dla każdej aplikacji zostawia działającą wersję i 3 wcześniejsze; starsze zostają w historii, ale nie da się ich przywrócić. Pobrany obraz jest usuwany tylko wtedy, gdy nowszy przejął jego tag i nie używa go żadna zachowana wersja. Obrazów, których Deply nie zbudował ani nie pobrał, nigdy nie rusza. Build lub pobieranie zatrzymuje się, gdy wolne jest mniej niż 2 GB, więc nie zabierze miejsca działającym aplikacjom.
+
 ## Odtwarzanie
 
 Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone kontenery, uruchamia brakujące aplikacje i ładuje trasy Caddy. Po restarcie serwera Docker może nadać usłudze z danymi adresy w innej kolejności; Deply to wykrywa i uruchamia ją ponownie, najpierw w jej własnej sieci. Na serwerze Deply działa jako usługa użytkownika systemd, którą instaluje `scripts/install-service.sh`. Blokada w PostgreSQL pozwala na jeden serwer na bazę.

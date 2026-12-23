@@ -48,7 +48,7 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Wartości z `configs` i `secrets` są zapisywane w kontenerze i zostają w nim do jego usunięcia.
 - Kopie wolumenów z pliku Compose powstają tylko na żądanie. Wolumeny nie mają limitu rozmiaru i zostają na serwerze po usunięciu usługi.
 - Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.
-- Build nie ma limitu miejsca na dysku, a stare obrazy nie są jeszcze usuwane.
+- Build nie ma własnego limitu miejsca. Buildy i pobieranie obrazów zatrzymują się, gdy na serwerze zostaje mniej niż 2 GB wolnego miejsca.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.
 - Kopie leżą na tym samym serwerze co dane, więc nie pomogą po utracie całego serwera. Pobierz te, których potrzebujesz.
 - Pobrana kopia nie jest zaszyfrowana. Zawiera wszystkie dane, także hasła i klucze zapisane przez aplikację.

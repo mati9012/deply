@@ -124,17 +124,21 @@ impl DockerRuntime {
             let options = CreateImageOptionsBuilder::new()
                 .from_image(reference)
                 .build();
-            let pulled = timeout(
-                PULL_TIMEOUT,
-                self.docker
-                    .create_image(Some(options), None, None)
-                    .try_for_each(|_| async { Ok(()) }),
-            )
-            .await;
-            if !matches!(pulled, Ok(Ok(()))) {
+            self.within_disk_space(async {
+                let pulled = timeout(
+                    PULL_TIMEOUT,
+                    self.docker
+                        .create_image(Some(options), None, None)
+                        .try_for_each(|_| async { Ok(()) }),
+                )
+                .await;
+                if matches!(pulled, Ok(Ok(()))) {
+                    return Ok(());
+                }
                 tracing::warn!(?pulled, "an image could not be downloaded");
-                return Err(image_unavailable());
-            }
+                Err(image_unavailable())
+            })
+            .await?;
         }
         self.find_image(reference)
             .await?

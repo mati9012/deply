@@ -19,6 +19,8 @@ const STATE_DIRECTORY: &str = ".local/state/deply";
 const INSTANCE: &str = "deply";
 const ROOTFUL_SOCKET: &str = "/var/run/docker.sock";
 
+const MINIMUM_FREE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 pub struct Config {
     pub listen: SocketAddr,
     pub public_url: Url,
@@ -62,6 +64,7 @@ impl Config {
                 instance: INSTANCE.to_owned(),
                 socket: docker_socket(),
                 allows_rootful_docker: parse("DEPLY_ALLOW_ROOTFUL_DOCKER", "false")?,
+                minimum_free_bytes: MINIMUM_FREE_BYTES,
             },
         })
     }

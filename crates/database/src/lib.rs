@@ -8,6 +8,7 @@ mod domains;
 mod environment;
 mod error;
 mod github;
+mod images;
 mod jobs;
 mod records;
 mod server_domain;

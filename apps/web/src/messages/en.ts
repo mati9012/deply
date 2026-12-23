@@ -146,7 +146,8 @@ export const en = {
     servingTraffic: "Serving traffic",
     restore: "Restore",
     open: "Open",
-    note: "Images of earlier versions stay on your server, so restoring one skips the build.",
+    note: "Images of the last 3 versions stay on your server, so restoring one skips the build. Older ones are removed to free the disk.",
+    removed: "Image removed",
     restored: "Restored",
     restoreTitle: (version: string) => `Restore version ${version}?`,
     liveNow: "Live now",
@@ -523,6 +524,10 @@ export const en = {
     health_check_failed: {
       title: "The application did not pass its health check.",
       hint: "Check that it listens on the configured port on all interfaces and that the health check path exists. If the application has no such page, set the path to / in the settings.",
+    },
+    disk_full: {
+      title: "The server is running out of disk space",
+      hint: "Remove files or images you do not need, or make the disk larger. Then deploy again.",
     },
     image_too_large: {
       title: "The image is too large.",
