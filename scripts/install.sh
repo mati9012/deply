@@ -97,13 +97,15 @@ save_database() {
 }
 
 wait_until_ready() {
-    for _ in $(seq 90); do
+    echo "Starting Deply. The first start downloads images and can take a few minutes."
+    for _ in $(seq 300); do
         if curl --silent --fail --output /dev/null "http://localhost:$PANEL_PORT/health"; then
             return
         fi
         sleep 1
     done
-    fail "Deply did not start. See: sudo journalctl _UID=$user_id --lines 50"
+    journalctl _UID="$user_id" --lines 50 --no-pager >&2
+    fail "Deply did not start. The log above shows why."
 }
 
 main() {

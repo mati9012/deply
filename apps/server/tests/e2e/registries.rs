@@ -11,7 +11,7 @@ use crate::{
     panel::run_browser_test,
 };
 
-const REGISTRY_IMAGE: &str = "public.ecr.aws/docker/library/registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04";
+const REGISTRY_IMAGE: &str = "mirror.gcr.io/library/registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04";
 const REGISTRIES: &str = "/api/v1/registries";
 const USERNAME: &str = "robot";
 const PASSWORD: &str = "s3cret-value";
