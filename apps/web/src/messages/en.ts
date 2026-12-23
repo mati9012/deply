@@ -410,6 +410,9 @@ export const en = {
         `Every new application gets its own HTTPS address, such as app.${domain}.`,
       ready: "Ready",
       save: "Save domain",
+      testHint: (hostname: string) =>
+        `No domain yet? For tests you can use ${hostname}. It needs no setup, but it depends on the free sslip.io service, which other people use too.`,
+      useTest: "Use the test address",
       remove: "Remove server domain",
       confirmRemove: "Remove and hide the applications",
       removeWarning: "Every address under this domain stops working.",

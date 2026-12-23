@@ -61,5 +61,11 @@ test("the owner manages addresses under the server domain", async ({ page }) => 
   await snapshot(page, "phone-server-domain");
   await button("Remove server domain").click();
   await expect(server).toContainText("Every address under this domain stops working.");
+  await button("Remove and hide the applications").click();
+  await expect(server.getByLabel("Server domain")).toHaveValue("");
+  await snapshot(page, "test-address");
+  await button("Use the test address").click();
+  await expect(server.getByLabel("Server domain")).toHaveValue("203-0-113-10.sslip.io");
+  await expectNoHorizontalOverflow(page);
   expect(problems).toEqual([]);
 });

@@ -404,6 +404,9 @@ export const pl: Messages = {
       ready: "Gotowa",
       save: "Zapisz domenę",
       remove: "Usuń domenę serwera",
+      testHint: (hostname) =>
+        `Nie masz jeszcze domeny? Do testów możesz użyć ${hostname}. Nie wymaga konfiguracji, ale zależy od darmowej usługi sslip.io, z której korzystają też inni.`,
+      useTest: "Użyj adresu testowego",
       confirmRemove: "Usuń i ukryj aplikacje",
       removeWarning: "Wszystkie adresy w tej domenie przestaną działać.",
     },
