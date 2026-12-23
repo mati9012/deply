@@ -30,6 +30,12 @@ export interface Settings {
   source: "dockerfile" | "compose";
   compose_file: string | null;
   main_service: string | null;
+  addresses: ServiceAddress[];
+}
+
+export interface ServiceAddress {
+  service: string;
+  port: number;
 }
 
 export interface ServiceStatus {
@@ -47,6 +53,7 @@ export interface Application extends Settings {
   name: string;
   hostname: string;
   url: string;
+  links: { service: string; hostname: string; url: string }[];
   domain: string | null;
   database_id: string | null;
   database_name: string | null;
@@ -122,6 +129,7 @@ export interface Domain {
   application_name: string;
   project_name: string;
   hostname: string;
+  service: string | null;
   found_addresses: string[];
   created_at: string;
   checked_at: string | null;

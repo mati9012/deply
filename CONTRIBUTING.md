@@ -20,7 +20,7 @@ The Polish version of these rules is in `CLAUDE.md`. Change both together.
 
 - Start every change by asking what an anonymous API client, a hostile Dockerfile or a compromised application could do with it.
 - Never run shell commands built from user input.
-- User containers never get the Docker socket, host paths, privileged mode or access to the Caddy admin API.
+- User containers do not get the Docker socket, host paths or privileged mode by default. Only services whose Compose file asks for them do, because the owner of the panel owns the server. None gets access to the Caddy admin API.
 - Secrets never appear in the repository, logs, API responses or images. Store tokens and codes only as hashes.
 - Add new API routes to the protected router. A public route needs the owner's approval.
 - Pin images to digests and GitHub Actions to commit SHAs.

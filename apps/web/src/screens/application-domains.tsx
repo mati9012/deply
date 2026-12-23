@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react";
-import { type Domain, post, remove } from "../api";
+import { type Application, type Domain, post, remove } from "../api";
 import { DomainInput, toHostname } from "../components/domain-input";
-import { ErrorNotice, Loading } from "../components/ui";
+import { ErrorNotice, Field, Loading } from "../components/ui";
 import { formatMoment } from "../format";
 import { useLanguage, useMessages } from "../language";
 import { useAction } from "../live";
@@ -24,7 +24,7 @@ export function ApplicationDomains() {
   return (
     <>
       {data.server_address ? (
-        <AddDomain applicationId={application.id} onAdded={reload} />
+        <AddDomain application={application} onAdded={reload} />
       ) : (
         <p className="notice">{texts.unavailable}</p>
       )}
@@ -41,14 +41,18 @@ export function ApplicationDomains() {
   );
 }
 
-function AddDomain({ applicationId, onAdded }: { applicationId: string; onAdded: () => void }) {
+function AddDomain({ application, onAdded }: { application: Application; onAdded: () => void }) {
   const { domains: texts } = useMessages();
   const [hostname, setHostname] = useState("");
+  const [service, setService] = useState("");
   const { isBusy, error, run } = useAction();
   const submit = (event: FormEvent) => {
     event.preventDefault();
     run(async () => {
-      await post(`/apps/${applicationId}/domains`, { hostname: toHostname(hostname) });
+      await post(`/apps/${application.id}/domains`, {
+        hostname: toHostname(hostname),
+        service: service || null,
+      });
       setHostname("");
       onAdded();
     });
@@ -57,6 +61,18 @@ function AddDomain({ applicationId, onAdded }: { applicationId: string; onAdded:
     <form className="stack" onSubmit={submit}>
       <div className="domain-form">
         <DomainInput isRequired value={hostname} onChange={setHostname} />
+        {application.links.length > 0 && (
+          <Field label={texts.service}>
+            <select value={service} onChange={(event) => setService(event.target.value)}>
+              <option value="">{texts.mainService}</option>
+              {application.links.map((link) => (
+                <option key={link.service} value={link.service}>
+                  {link.service}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <button type="submit" className="button button-primary" disabled={isBusy}>
           {texts.add}
         </button>
@@ -102,6 +118,7 @@ function DomainCard({
               domain.hostname
             )}
           </h2>
+          {domain.service && <p>{texts.opens(domain.service)}</p>}
           <p className="muted">
             {state === "live" && domain.certificate_expires_at
               ? texts.renews(formatMoment(domain.certificate_expires_at, language))

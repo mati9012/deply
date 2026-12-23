@@ -41,10 +41,10 @@ test("the owner deploys a Compose file", async ({ page }) => {
   await page.getByLabel("Password").fill(PASSWORD);
   await button("Sign in").click();
 
-  await test.step("shows what a file may not do", async () => {
+  await test.step("shows what cannot work", async () => {
     await page.getByLabel("Project name").fill("shop");
     await page.getByLabel("Name", { exact: true }).fill("web");
-    await page.getByLabel("Repository", { exact: true }).fill("https://github.com/user/unsafe");
+    await page.getByLabel("Repository", { exact: true }).fill("https://github.com/user/broken");
     await expect(page.getByLabel("Main service")).toBeHidden();
     await page.getByText("Docker Compose").click();
     await expect(page.getByRole("radio", { name: /Docker Compose/ })).toBeChecked();
@@ -68,7 +68,7 @@ test("the owner deploys a Compose file", async ({ page }) => {
     }
     await button("Deploy").click();
     await expect(heading("The Compose file cannot be used.")).toBeVisible();
-    await expect(page.getByText("web: privileged is not supported.", { exact: true })).toBeVisible();
+    await expect(page.getByText("web.depends_on: waits for a service that is not started.", { exact: true })).toBeVisible();
     await snapshot(page, "compose-rejected");
   });
 
@@ -77,6 +77,10 @@ test("the owner deploys a Compose file", async ({ page }) => {
     await expect(page.getByRole("radio", { name: /Docker Compose/ })).toBeChecked();
     await page.getByLabel("Repository", { exact: true }).fill("user/shop");
     await page.getByLabel("Main service").fill("web");
+    await button("Add address").click();
+    await page.getByLabel("Service with an address").fill("worker");
+    await page.getByLabel("Port of the service").fill("4000");
+    await snapshot(page, "compose-addresses");
     await button("Save").click();
     await expect(page.getByRole("status")).toBeVisible();
     await page.getByRole("link", { name: "Environment" }).click();
@@ -112,6 +116,9 @@ test("the owner deploys a Compose file", async ({ page }) => {
     await expect(services.getByText("Main, has the address")).toBeVisible();
     await expect(services.getByText("Private, keeps data")).toBeVisible();
     await expect(services.getByText("Healthy")).toBeVisible();
+    await expect(
+      services.getByRole("link", { name: "worker.web.shop.localhost" }),
+    ).toBeVisible();
     await snapshot(page, "compose-services");
     await page.getByRole("link", { name: "Logs" }).click();
     await expect(page.getByText("worker | hello").first()).toBeVisible();

@@ -3,21 +3,30 @@ use std::{collections::BTreeSet, time::Duration};
 use serde_json::{Map, Value};
 
 use crate::{
-    Variables,
+    RepositoryFiles, Variables,
     interpolation::{Interpolation, InterpolationError},
 };
 
 const MAX_PROBLEMS: usize = 50;
 const MAX_SHOWN_NAME: usize = 64;
 
+#[derive(PartialEq, Eq)]
+pub enum FoundFile {
+    Present(String),
+    Absent,
+    Unread,
+}
+
 pub struct Reader<'a> {
     pub interpolation: Interpolation<'a>,
     pub problems: Vec<String>,
     pub notes: BTreeSet<String>,
+    pub missing_files: BTreeSet<String>,
+    files: &'a RepositoryFiles,
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(variables: &'a Variables) -> Self {
+    pub fn new(variables: &'a Variables, files: &'a RepositoryFiles) -> Self {
         Self {
             interpolation: Interpolation {
                 variables,
@@ -25,6 +34,41 @@ impl<'a> Reader<'a> {
             },
             problems: Vec::new(),
             notes: BTreeSet::new(),
+            missing_files: BTreeSet::new(),
+            files,
+        }
+    }
+
+    pub fn file(&mut self, path: &str) -> Option<String> {
+        let found = self.optional_file(path);
+        if found == FoundFile::Absent {
+            self.reject(&shown(path), "is not in the repository.");
+        }
+        match found {
+            FoundFile::Present(text) => Some(text),
+            FoundFile::Absent | FoundFile::Unread => None,
+        }
+    }
+
+    pub fn optional_file(&mut self, path: &str) -> FoundFile {
+        match self.files.get(path) {
+            Some(Some(text)) => FoundFile::Present(text.clone()),
+            Some(None) => FoundFile::Absent,
+            None => {
+                self.missing_files.insert(path.to_owned());
+                FoundFile::Unread
+            }
+        }
+    }
+
+    pub fn section(&mut self, file: &mut Map<String, Value>, key: &str) -> Map<String, Value> {
+        match file.remove(key) {
+            Some(Value::Object(object)) => object,
+            None | Some(Value::Null) => Map::new(),
+            Some(_) => {
+                self.reject(key, "must be a list of settings.");
+                Map::new()
+            }
         }
     }
 
@@ -34,9 +78,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn reject_key(&mut self, place: &str, key: &str, value: &Value) {
-        if !is_blank(value) {
-            self.reject(place, &format!("{} is not supported.", shown(key)));
+    pub fn ignore_key(&mut self, place: &str, key: &str, value: &Value) {
+        if !is_blank(value) && !key.starts_with("x-") {
+            self.note(
+                &format!("{place}.{}", shown(key)),
+                "has no effect in Deply.",
+            );
         }
     }
 
@@ -114,6 +161,14 @@ impl<'a> Reader<'a> {
             .enumerate()
             .filter_map(|(position, item)| self.text(&format!("{place}[{position}]"), item))
             .collect()
+    }
+
+    pub fn one_or_more(&mut self, place: &str, value: &Value) -> Vec<String> {
+        match value {
+            Value::Null => Vec::new(),
+            Value::Array(_) => self.texts(place, value),
+            _ => self.text(place, value).into_iter().collect(),
+        }
     }
 
     pub fn words(&mut self, place: &str, value: &Value) -> Option<Vec<String>> {

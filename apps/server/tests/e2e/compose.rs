@@ -9,10 +9,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tokio::{
-    net::TcpListener,
-    time::{Instant, sleep},
-};
+use tokio::time::{Instant, sleep};
 
 use crate::{
     harness::{Owner, Stack, docker, text, website},
@@ -457,55 +454,222 @@ async fn a_main_service_with_a_volume_survives_a_failed_version() -> Result<()> 
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn dangerous_files_stop_before_anything_starts() -> Result<()> {
-    let stack = Stack::start().await?;
-    let owner = stack.register().await?;
-    let registry = TcpListener::bind(("0.0.0.0", 0)).await?;
-    let port = registry.local_addr()?.port();
-    let contacted = Arc::new(AtomicBool::new(false));
-    let seen = Arc::clone(&contacted);
-    tokio::spawn(async move {
-        if registry.accept().await.is_ok() {
-            seen.store(true, Ordering::Relaxed);
-        }
-    });
-    publish(
-        &stack,
-        &web("v1"),
-        &format!(
-            "
+const OPEN: &str = "
+include: [infra/tools.yml]
 services:
   web:
     build: .
+    ports: ['8080:3000']
+    volumes: ['./site:/www/site']
+    configs: [{source: page, target: /www/config.txt}]
+    secrets: [{source: token, target: /www/token.txt}]
+  api:
+    image: shop-tools
+    build: {context: tools, args: {GREETING: hi}}
+    command: httpd -f -p 4000 -h /uploads
+    ports: ['4000:4000']
+    volumes: ['./uploads:/uploads', './seed:/seed']
+  worker: {image: shop-tools, pull_policy: never}
+configs: {page: {content: 'token ${TOKEN}'}}
+secrets: {token: {environment: TOKEN}}
+";
+const TOOLS: &str = "
+services:
+  judge:
+    image: shop-tools
     privileged: true
-    volumes: ['/var/run/docker.sock:/var/run/docker.sock']
-  spy: {{image: '127.0.0.1:{port}/spy'}}
-  other: {{image: 'host.docker.internal:{port}/spy'}}
-  host: {{image: busybox, network_mode: host}}
-volumes: {{data: {{external: true}}}}
-"
-        ),
+    network_mode: host
+    cap_add: [SYS_ADMIN]
+    extends: {file: base.yml, service: tool}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc:/server:ro
+";
+
+fn publish_open(stack: &Stack, dockerfile: &str, page: &str) -> Result<String> {
+    stack.publish_files(
+        "user/shop",
+        &[
+            ("Dockerfile", dockerfile),
+            ("tools/Dockerfile", WORKER),
+            ("compose.yml", OPEN),
+            ("infra/tools.yml", TOOLS),
+            (
+                "infra/base.yml",
+                "services: {tool: {environment: {LEVEL: one}, env_file: level.txt}}",
+            ),
+            ("infra/level.txt", "MODE='two' # note\n"),
+            ("site/page.txt", page),
+            ("seed/.gitkeep", ""),
+            (".dockerignore", "site\n"),
+        ],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everything_in_the_file_is_accepted() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    publish_open(&stack, &website("v1"), "first")?;
+    let addresses = json!([{ "service": "api", "port": 4000 }]);
+    let application = create(&owner, &json!({ "addresses": addresses })).await?;
+    let id = text(&application, "id")?;
+    let hostname = text(&application, "hostname")?;
+    let api = text(&application["links"][0], "hostname")?;
+    assert_eq!(api, format!("api.{hostname}"));
+    owner
+        .call(
+            Method::PUT,
+            &format!("/api/v1/apps/{id}/environment/TOKEN"),
+            Some(&json!({ "value": PASSWORD, "is_secret": true })),
+        )
+        .await?;
+
+    let first = owner.deploy_live(&id).await?;
+    let first_id = text(&first, "id")?;
+    let log = owner.logs(&first_id).await?;
+    assert!(!log.contains(PASSWORD), "{log}");
+    assert_eq!(log.matches("Building ").count(), 2, "{log}");
+    let page = |path: &'static str| {
+        let (stack, hostname) = (&stack, &hostname);
+        async move { Ok::<_, anyhow::Error>(stack.visit(hostname, path).await?.1.trim().to_owned()) }
+    };
+    assert_eq!(page("/site/page.txt").await?, "first");
+    assert_eq!(page("/config.txt").await?, format!("token {PASSWORD}"));
+    assert_eq!(page("/token.txt").await?, PASSWORD);
+
+    let main = format!("{}-app-{first_id}", stack.instance);
+    let judge = format!("{main}-judge");
+    assert_eq!(
+        inspect(
+            &judge,
+            "{{.HostConfig.Privileged}} {{.HostConfig.NetworkMode}} {{.State.Running}}"
+        )?,
+        "true host true"
+    );
+    docker(&["exec", &judge, "test", "-S", "/var/run/docker.sock"])?;
+    docker(&["exec", &judge, "test", "-f", "/server/passwd"])?;
+    let environment = inspect(&judge, "{{.Config.Env}}")?;
+    for variable in ["LEVEL=one", "MODE=two"] {
+        assert!(environment.contains(variable), "{environment}");
+    }
+    let states = states(&owner, &id).await?;
+    let running = [
+        ("web", "running"),
+        ("api", "running"),
+        ("judge", "running"),
+        ("worker", "running"),
+    ];
+    assert_eq!(states, expected(&running));
+
+    let kept = (StatusCode::OK, "kept".to_owned());
+    let uploads = container(&stack, "data", "-api")?;
+    docker(&[
+        "exec",
+        &uploads,
+        "sh",
+        "-c",
+        "echo kept > /uploads/file.txt; echo kept > /seed/file.txt; chown 999 /uploads /seed; chmod 700 /seed",
+    ])?;
+    assert_eq!(stack.visit(&api, "/file.txt").await?, kept);
+
+    publish_open(&stack, &website("v2"), "second")?;
+    let failures = visit_during(&stack, &hostname, owner.deploy_live(&id)).await?;
+    assert_eq!(failures, 0);
+    assert_eq!(page("/").await?, "v2");
+    assert_eq!(page("/site/page.txt").await?, "second");
+    assert_eq!(stack.visit(&api, "/file.txt").await?, kept);
+    assert_eq!(
+        docker(&["exec", &uploads, "stat", "-c", "%u %a", "/uploads", "/seed"])?,
+        "999 755\n999 700"
+    );
+
+    publish_open(
+        &stack,
+        "FROM scratch\nADD base.tar /\nCMD [\"sh\", \"-c\", \"exit 3\"]\n",
+        "third",
     )?;
+    let failed = owner.deploy(&id).await?;
+    assert_eq!(failed["failure_code"], "application_exited");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while page("/site/page.txt").await? != "second" {
+        ensure!(
+            Instant::now() < deadline,
+            "the live files were not restored"
+        );
+        sleep(Duration::from_millis(200)).await;
+    }
+
+    let restored = owner
+        .start_deployment(&format!("/api/v1/deployments/{first_id}/restore"))
+        .await?;
+    let restored = owner
+        .wait_for_status(&restored, &["live", "failed"])
+        .await?;
+    assert_eq!(restored["status"], "live", "{restored}");
+    assert_eq!(page("/site/page.txt").await?, "first");
+    assert_eq!(stack.visit(&api, "/file.txt").await?, kept);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_cannot_work_stop_before_anything_starts() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
     let application = create(&owner, &json!({ "main_service": "web" })).await?;
     let id = text(&application, "id")?;
-    let failed = owner.deploy(&id).await?;
-    assert_eq!(failed["failure_code"], "compose_rejected");
-    let log = owner.logs(&text(&failed, "id")?).await?;
-    for problem in [
-        "web: privileged is not supported.",
-        "web.volumes[0]: mounts a file or directory of the server.",
-        "spy.image: the image must come from a public registry",
-        "other.image: the image must come from a public registry",
-        "host: network_mode is not supported.",
-        "volumes.data: external is not supported.",
+    for (compose, problem) in [
+        (
+            "services: {web: {build: ., volumes: ['../../etc:/etc']}}",
+            "web.volumes[0]: must be a path inside the repository.",
+        ),
+        (
+            "include: [../other.yml]\nservices: {web: {build: .}}",
+            "include: must be a path inside the repository.",
+        ),
+        (
+            "include: [other.yml]\nservices: {web: {build: .}}",
+            "other.yml: is not in the repository.",
+        ),
+        (
+            "services: {web: {build: ., secrets: [key]}}\nsecrets: {key: {file: ./key.txt}}",
+            "key.txt is not in the repository.",
+        ),
     ] {
+        publish(&stack, &web("v1"), compose)?;
+        let failed = owner.deploy(&id).await?;
+        assert_eq!(failed["failure_code"], "compose_rejected", "{failed}");
+        let log = owner.logs(&text(&failed, "id")?).await?;
         assert!(log.contains(problem), "{problem}\n{log}");
+        for role in ["app", "data", "build"] {
+            assert_eq!(stack.containers(role)?.len(), 0);
+        }
     }
-    assert!(!contacted.load(Ordering::Relaxed));
-    for role in ["app", "data", "build"] {
-        assert_eq!(stack.containers(role)?.len(), 0);
+    let settings = |addresses: Value| {
+        json!({
+            "repository": "user/shop", "branch": "main", "port": 3000, "health_path": "/health",
+            "memory_mb": 256, "cpu_millis": 500, "source": "compose", "addresses": addresses
+        })
+    };
+    let app = format!("/api/v1/apps/{id}");
+    for addresses in [
+        json!([{ "service": "api", "port": 1 }, { "service": "API", "port": 2 }]),
+        json!([{ "service": "api", "port": 0 }]),
+        json!([{ "service": "a/b", "port": 1 }]),
+    ] {
+        let refused = owner
+            .call(Method::PUT, &app, Some(&settings(addresses)))
+            .await?;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
+    let ghost = settings(json!([{ "service": "ghost", "port": 1 }]));
+    owner.call(Method::PUT, &app, Some(&ghost)).await?;
+    publish(&stack, &web("v1"), "services: {web: {build: .}}")?;
+    let failed = owner.deploy(&id).await?;
+    assert_eq!(failed["failure_code"], "compose_rejected", "{failed}");
+    owner
+        .call(Method::PUT, &app, Some(&settings(json!([]))))
+        .await?;
 
     let crashing = compose_file(
         "
@@ -532,10 +696,10 @@ async fn owner_deploys_a_stack_in_the_browser() -> Result<()> {
     stack.register().await?;
     publish(&stack, &web("v1"), &shop()?)?;
     stack.publish_files(
-        "user/unsafe",
+        "user/broken",
         &[(
             "compose.yaml",
-            "services: {web: {image: busybox, privileged: true}}",
+            "services: {web: {image: busybox, depends_on: [ghost]}}",
         )],
     )?;
     run_browser_test(&stack, "compose", &[]).await

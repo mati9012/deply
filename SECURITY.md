@@ -21,7 +21,7 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | Server-side request forgery | Repositories are `owner/name` on github.com only. Redirects are never followed. |
 | Access to private repositories | A private GitHub App of the owner with read-only access to chosen repositories. Its key is encrypted like application secrets. Each build gets a token for one repository, sent only to github.com, hidden in the log and revoked after the build. |
 | Forged GitHub connection | A random one-time value, valid for an hour, ties the answer from GitHub to a request made in the panel |
-| Hostile Compose file | A list of supported settings. Anything else, such as `privileged`, the Docker socket, server directories, host networks or external volumes, stops the deployment before anything starts. Images come only from known public registries, so a file cannot make Docker call addresses in your network. The proxy is not on the network with the service names, so a service cannot take over traffic of another application. |
+| Mistakes in a Compose file | The owner decides what the file may do, so this is not a boundary: see the limits below. Without extra settings a service gets a small list of capabilities and `no-new-privileges`. Paths cannot leave the repository, ports are not published, and the log names every service that gets full control of the server. The proxy is not on the network with the service names, so a service cannot take over traffic of another application by its name. |
 | Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, at most 2 CPUs, 1024 processes and 15 minutes |
 | Hostile image replacing another | Images run by content ID, and Deply's own images are pinned to digests |
 | Stolen database copy | Application secrets are encrypted with a key kept in a separate file with mode 600. The API never returns them. |
@@ -42,6 +42,9 @@ The end-to-end tests check most of these by trying to break them.
 - Anyone who controls the Docker daemon or runs as the Deply user can read application secrets, because containers need them in plain text. An application can also print its own secrets in a form Deply does not recognise.
 - Every local user of the server can listen on ports from 80 up, because rootless Docker needs it.
 - Services of a Compose file can call each other without limits, and get the capabilities `DAC_OVERRIDE` and `FOWNER` as well, because official database images need them to prepare their volumes.
+- A Compose file can ask for the Docker socket, `privileged`, server directories or the host network, and Deply grants them. Such a service can read the data and secrets of every application and of Deply. Whoever can push to the deployed branch can therefore take over the user that runs Docker. Deploy only repositories you trust.
+- Images may come from any registry, so a Compose file can make Docker call addresses in your network.
+- Values of `configs` and `secrets` are written into the container and stay there until it is removed.
 - Volumes of a Compose file are not backed up, have no size limit and stay on the server after the service is removed.
 - A Dockerfile can read the token of its own repository during the build. The token reads only that repository. After a cancelled build it is not revoked and expires within an hour.
 - Build disk usage has no quota and old images are not removed yet.

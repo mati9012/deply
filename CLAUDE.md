@@ -24,7 +24,7 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wersja angie
 
 - Każda zmiana zaczyna się od pytania, co zrobi z nią atakujący: anonimowy klient API, złośliwy Dockerfile, przejęta aplikacja.
 - Nigdy nie uruchamiamy poleceń powłoki złożonych z danych użytkownika.
-- Kontenery użytkownika nie dostają socketu Dockera, ścieżek hosta, trybu privileged ani dostępu do API Caddy.
+- Kontenery użytkownika nie dostają same z siebie socketu Dockera, ścieżek hosta ani trybu privileged. Dostają je tylko usługi, których plik Compose o to prosi, bo właściciel panelu jest właścicielem serwera. Dostępu do API Caddy nie dostaje żadna.
 - Sekrety nie trafiają do repo, logów, odpowiedzi API ani obrazów. Tokeny i kody zapisujemy wyłącznie jako skróty.
 - Nowe trasy API dodajemy do chronionego routera. Trasa publiczna wymaga zgody właściciela.
 - Obrazy przypinamy do digestów, a akcje GitHub do SHA.

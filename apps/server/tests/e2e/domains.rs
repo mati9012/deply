@@ -21,6 +21,7 @@ const DIRECTORY_ROOT: &str = "/data/acme-directory-root.pem";
 const SERVER_ADDRESS: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
 const DOMAIN: &str = "shop.example.test";
 const FOREIGN_DOMAIN: &str = "elsewhere.example.test";
+const API_DOMAIN: &str = "api.example.test";
 const CERTIFICATE_DEADLINE: Duration = Duration::from_secs(60);
 
 struct Authority {
@@ -107,6 +108,7 @@ fn visitor(stack: &Stack, authority: &Authority) -> Result<(Client, u16, u16)> {
         .tls_certs_merge([authority.issuing_root.clone()])
         .resolve(DOMAIN, https)
         .resolve(FOREIGN_DOMAIN, https)
+        .resolve(API_DOMAIN, https)
         .build()?;
     Ok((client, public.http_port, public.https_port))
 }
@@ -157,6 +159,69 @@ async fn find_domain(owner: &Owner<'_>, hostname: &str) -> Result<Value> {
         .with_context(|| format!("{hostname} is missing in {list}"))
 }
 
+async fn assert_services_have_domains(
+    stack: &Stack,
+    owner: &Owner<'_>,
+    id: &str,
+    authority: &Authority,
+) -> Result<()> {
+    let api = "FROM scratch\nADD base.tar /\nRUN mkdir /www && echo api > /www/index.html\nCMD [\"httpd\", \"-f\", \"-p\", \"4000\", \"-h\", \"/www\"]\n";
+    stack.publish_files(
+        "user/web",
+        &[
+            ("Dockerfile", &website("v3")),
+            ("api/Dockerfile", api),
+            (
+                "compose.yaml",
+                "services: {web: {build: ., ports: ['3000']}, api: {build: api, ports: ['4000']}}",
+            ),
+        ],
+    )?;
+    let domains = format!("/api/v1/apps/{id}/domains");
+    let body = json!({ "hostname": API_DOMAIN, "service": "api" });
+    let unknown = owner.call(Method::POST, &domains, Some(&body)).await?;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let settings = json!({
+        "repository": "user/web", "branch": "main", "port": 3000, "health_path": "/health",
+        "memory_mb": 256, "cpu_millis": 500, "source": "compose",
+        "addresses": [{ "service": "api", "port": 4000 }]
+    });
+    let saved = owner
+        .call(Method::PUT, &format!("/api/v1/apps/{id}"), Some(&settings))
+        .await?;
+    assert_eq!(saved.status(), StatusCode::OK);
+    owner.create(&domains, &body).await?;
+    owner.deploy_live(id).await?;
+    let (client, _, https_port) = visitor(stack, authority)?;
+    let deadline = Instant::now() + CERTIFICATE_DEADLINE;
+    for (hostname, expected) in [(API_DOMAIN, "api"), (DOMAIN, "v3")] {
+        loop {
+            ensure!(Instant::now() < deadline, "{hostname} is not served");
+            let page = client
+                .get(format!("https://{hostname}:{https_port}/"))
+                .send()
+                .await;
+            if let Ok(page) = page
+                && page.text().await?.trim() == expected
+            {
+                break;
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+    }
+    while find_domain(owner, API_DOMAIN).await?["certificate_expires_at"].is_null() {
+        ensure!(Instant::now() < deadline, "the certificate is not saved");
+        sleep(Duration::from_millis(500)).await;
+    }
+    let application = owner.get(&format!("/api/v1/apps/{id}")).await?;
+    assert_eq!(application["url"], format!("https://{DOMAIN}"));
+    assert_eq!(
+        application["links"][0]["url"],
+        format!("https://{API_DOMAIN}")
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn verified_domains_get_a_certificate_and_follow_deployments() -> Result<()> {
     let mut stack = Stack::start().await?;
@@ -195,6 +260,8 @@ async fn verified_domains_get_a_certificate_and_follow_deployments() -> Result<(
         "connect",
         "--alias",
         DOMAIN,
+        "--alias",
+        API_DOMAIN,
         &authority.network,
         &format!("{}-proxy", stack.instance),
     ])?;
@@ -226,6 +293,7 @@ async fn verified_domains_get_a_certificate_and_follow_deployments() -> Result<(
     stack.resolver = Resolver {
         overrides: HashMap::from([
             (DOMAIN.to_owned(), SERVER_ADDRESS.into()),
+            (API_DOMAIN.to_owned(), SERVER_ADDRESS.into()),
             (
                 FOREIGN_DOMAIN.to_owned(),
                 Ipv4Addr::new(198, 51, 100, 1).into(),
@@ -296,6 +364,7 @@ async fn verified_domains_get_a_certificate_and_follow_deployments() -> Result<(
     owner.wait_for_status(&deployment, &["live"]).await?;
 
     run_browser_test(&stack, "domains", &[]).await?;
+    assert_services_have_domains(&stack, &owner, &id, &authority).await?;
 
     let domain = text(&find_domain(&owner, DOMAIN).await?, "id")?;
     let path = format!("/api/v1/domains/{domain}");

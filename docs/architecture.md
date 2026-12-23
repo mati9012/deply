@@ -19,7 +19,7 @@ visitor ──> Caddy ──> application container (private network)
 | `core` | Identifiers, validated values, deployment state machine |
 | `auth` | Password hashing, tokens, setup codes, attempt limits |
 | `database` | Migrations and every SQL query |
-| `compose` | Reads Compose files and rejects unsupported settings |
+| `compose` | Reads Compose files and explains what cannot work |
 | `git` | GitHub App client, resolves a GitHub branch to a commit |
 | `secrets` | Key file and authenticated encryption |
 | `runtime` | `ContainerRuntime` trait and its Docker implementation |
@@ -52,20 +52,26 @@ A deployment can be cancelled until `switching_traffic`. The worker stops the bu
 
 ## Docker Compose
 
-Deply reads the file inside the build sandbox: `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` in the root, or the path from the settings.
+Deply reads the files inside the build sandbox: `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` in the root, or the path from the settings.
+
+The owner of the panel owns the server, so Deply accepts what the file asks for, including the Docker socket, server directories, `privileged` and host networks. The log names settings without an effect and services that get full control of the server.
 
 | Setting | What Deply does |
 | --- | --- |
-| `image`, `build` | Builds in the sandbox, or downloads from a public registry with every deployment. Images pinned to a digest are downloaded once. |
-| `command`, `entrypoint`, `environment`, `user`, `working_dir`, `hostname`, `healthcheck`, `depends_on` | Work as in Compose |
-| `${VARIABLE}`, `env_file: .env` | Take values from the environment set in the panel. The main service gets the whole environment; the others get only what the file gives them. |
-| `volumes` | Named volumes only |
-| `ports` | Not published. The main service gets the address on the port from the settings. |
-| `networks`, `container_name` | One private network; names and aliases work as addresses |
-| `restart`, `labels`, `logging`, `deploy.resources`, `mem_limit` | No effect; the log says so where it matters. Every service gets the limits from the settings, and the charts show the main service. |
-| Anything else | Stops the deployment and names the service and the setting |
+| `image`, `build` | Builds in the sandbox, or downloads with every deployment. Images pinned to a digest are downloaded once. A service that uses the `image` name of a built service gets that build. |
+| `include`, `extends`, `env_file`, `configs`, `secrets` | Work as in Compose with files from the repository. An `.env` file, or one that is not in the repository, is replaced with the environment set in the panel. |
+| `${VARIABLE}` | Takes the value from the environment set in the panel. The main service gets the whole environment; the others get only what the file gives them. |
+| `volumes` | Named and external volumes, server directories and paths from the repository |
+| `ports` | Not published. The main service gets the address on the port from the settings, and services listed under more addresses get their own. |
+| `networks`, `container_name`, `links` | One private network; names and aliases work as addresses |
+| `privileged`, `cap_add`, `devices`, `network_mode`, `pid`, `security_opt`, `sysctls`, `ulimits`, `tmpfs`, `extra_hosts` and similar | Passed to Docker. Without them a service runs with fewer capabilities than the Docker default. A service with an address stays on the private network. |
+| `restart`, `labels`, `logging`, `deploy`, `mem_limit` | No effect. Every service gets the limits from the settings, and the charts show the main service. |
 
-The main service is the one from the settings, or the only one with `ports`, or the only one with `ports` that is built from the repository.
+A deployment stops only when the file cannot work: broken syntax, a missing service, volume or variable, or a path outside the repository.
+
+The main service is the one from the settings, or the only one with `ports`. With several, services built from the repository come first, then the one that uses the port from the settings.
+
+A path such as `./site` lives on one volume of the application. Every deployment copies the files from the repository there and leaves other files and the owners of existing directories alone, like `git pull`. All versions share these files; after a failed deployment Deply copies back the files of the live version.
 
 Each version has its own network, so old and new services never mix. Services without a volume start next to the old ones, like any application. A service with a volume keeps running between versions and joins the network of the new one. It restarts only when its image, settings or variables change, because two copies must not write to the same volume. The main service with a volume always restarts. If the new version fails, Deply brings back the previous definition. It cannot undo changes the new version made to the data.
 

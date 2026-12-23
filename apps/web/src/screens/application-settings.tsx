@@ -11,7 +11,7 @@ export function ApplicationSettings() {
   const messages = useMessages();
   const { application, reload } = useApplication();
   const { repository, branch, port, health_path, memory_mb, cpu_millis } = application;
-  const { source, compose_file, main_service } = application;
+  const { source, compose_file, main_service, addresses } = application;
   const [settings, setSettings] = useState<Settings>({
     repository,
     branch,
@@ -22,6 +22,7 @@ export function ApplicationSettings() {
     source,
     compose_file,
     main_service,
+    addresses,
   });
   const [isSaved, setSaved] = useState(false);
   const { isBusy, error, run } = useAction();

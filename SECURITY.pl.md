@@ -21,7 +21,7 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | SSRF | Repozytoria tylko w postaci `owner/name` na github.com. Przekierowania nie są śledzone. |
 | Dostęp do prywatnych repozytoriów | Prywatna GitHub App właściciela z samym odczytem wybranych repozytoriów. Jej klucz jest szyfrowany tak jak sekrety aplikacji. Każdy build dostaje token do jednego repozytorium, wysyłany tylko do github.com, ukryty w logu i unieważniany po buildzie. |
 | Podrobione połączenie z GitHubem | Losowa jednorazowa wartość, ważna godzinę, wiąże odpowiedź GitHuba z żądaniem z panelu |
-| Wrogi plik Compose | Lista obsługiwanych ustawień. Wszystko inne, na przykład `privileged`, socket Dockera, katalogi serwera, sieć hosta albo zewnętrzne wolumeny, zatrzymuje wdrożenie, zanim cokolwiek wystartuje. Obrazy pochodzą tylko ze znanych publicznych rejestrów, więc plik nie skłoni Dockera do łączenia się z adresami w Twojej sieci. Proxy nie jest w sieci z nazwami usług, więc usługa nie przejmie ruchu innej aplikacji. |
+| Błędy w pliku Compose | O tym, co wolno plikowi, decyduje właściciel, więc nie jest to granica: patrz ograniczenia niżej. Bez dodatkowych ustawień usługa dostaje krótką listę uprawnień i `no-new-privileges`. Ścieżki nie wychodzą poza repozytorium, porty nie są publikowane, a log wymienia każdą usługę, która dostaje pełną kontrolę nad serwerem. Proxy nie jest w sieci z nazwami usług, więc usługa nie przejmie ruchu innej aplikacji samą nazwą. |
 | Wrogi Dockerfile | Jednorazowy rootless BuildKit w osobnej sieci, bez socketu Dockera, ścieżek hosta i sekretów serwera, z limitem 2 GB pamięci, najwyżej 2 CPU, 1024 procesów i 15 minut |
 | Obraz podszywający się pod inny | Obrazy uruchamiane po identyfikatorze treści, a własne obrazy Deply przypięte do digestów |
 | Skradziona kopia bazy | Sekrety aplikacji są zaszyfrowane kluczem z osobnego pliku z prawami 600. API nigdy ich nie zwraca. |
@@ -42,6 +42,9 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Kto kontroluje demona Dockera lub działa jako użytkownik Deply, odczyta sekrety aplikacji, bo kontenery potrzebują ich jawnie. Aplikacja może też wypisać własne sekrety w postaci, której Deply nie rozpozna.
 - Każdy lokalny użytkownik serwera może słuchać na portach od 80 wzwyż, bo wymaga tego rootless Docker.
 - Usługi z pliku Compose mogą się ze sobą łączyć bez ograniczeń i dostają też uprawnienia `DAC_OVERRIDE` i `FOWNER`, bo oficjalne obrazy baz potrzebują ich do przygotowania wolumenów.
+- Plik Compose może poprosić o socket Dockera, `privileged`, katalogi serwera albo sieć hosta, a Deply je da. Taka usługa odczyta dane i sekrety każdej aplikacji i samego Deply. Kto może wypchnąć zmiany na wdrażaną gałąź, może więc przejąć użytkownika, na którym działa Docker. Wdrażaj tylko repozytoria, którym ufasz.
+- Obrazy mogą pochodzić z dowolnego rejestru, więc plik Compose może skłonić Dockera do łączenia się z adresami w Twojej sieci.
+- Wartości z `configs` i `secrets` są zapisywane w kontenerze i zostają w nim do jego usunięcia.
 - Wolumeny z pliku Compose nie mają kopii zapasowych ani limitu rozmiaru i zostają na serwerze po usunięciu usługi.
 - Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.
 - Build nie ma limitu miejsca na dysku, a stare obrazy nie są jeszcze usuwane.

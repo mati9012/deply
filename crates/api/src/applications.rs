@@ -6,8 +6,9 @@ use axum::{
     http::StatusCode,
 };
 use deply_core::{
-    ApplicationId, ApplicationSource, BranchName, ComposePath, HealthPath, InvalidValue, ProjectId,
-    RepositoryName, ResourceLimits, ServiceName, Slug, Version,
+    ApplicationId, ApplicationSource, BranchName, ComposePath, DomainName, HealthPath,
+    InvalidValue, ProjectId, RepositoryName, ResourceLimits, ServiceAddresses, ServiceName, Slug,
+    Version,
 };
 use deply_database::{
     ApplicationRecord, ApplicationSettings, DeploymentRecord, NewApplication, SessionRecord,
@@ -40,6 +41,8 @@ pub struct ApplicationRequest {
     source: ApplicationSource,
     compose_file: Option<ComposePath>,
     main_service: Option<ServiceName>,
+    #[serde(default)]
+    addresses: ServiceAddresses,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +58,8 @@ pub struct SettingsRequest {
     source: ApplicationSource,
     compose_file: Option<ComposePath>,
     main_service: Option<ServiceName>,
+    #[serde(default)]
+    addresses: ServiceAddresses,
 }
 
 impl TryFrom<SettingsRequest> for ApplicationSettings {
@@ -70,30 +75,55 @@ impl TryFrom<SettingsRequest> for ApplicationSettings {
             source: request.source,
             compose_file: request.compose_file,
             main_service: request.main_service,
+            addresses: request.addresses,
         })
     }
+}
+
+#[derive(Serialize)]
+struct ServiceLink {
+    service: ServiceName,
+    hostname: String,
+    url: String,
 }
 
 #[derive(Serialize)]
 pub struct ApplicationResponse {
     hostname: String,
     url: String,
+    links: Vec<ServiceLink>,
     #[serde(flatten)]
     application: ApplicationRecord,
 }
 
 impl ApplicationResponse {
     fn new(application: ApplicationRecord, state: &ApiState) -> Self {
-        let (hostname, url) = if let Some(domain) = &application.domain {
-            (domain.to_string(), format!("https://{domain}"))
-        } else {
-            let hostname = application.hostname();
-            let url = format!("http://{hostname}:{}", state.proxy_port);
-            (hostname, url)
+        let link = |domain: Option<&DomainName>, local: String| {
+            if let Some(domain) = domain {
+                (domain.to_string(), format!("https://{domain}"))
+            } else {
+                let url = format!("http://{local}:{}", state.proxy_port);
+                (local, url)
+            }
         };
+        let (hostname, url) = link(application.domain.as_ref(), application.hostname());
+        let links = application
+            .addresses
+            .iter()
+            .map(|address| {
+                let domain = application.service_domains.get(address.service.as_str());
+                let (hostname, url) = link(domain, application.service_hostname(&address.service));
+                ServiceLink {
+                    service: address.service.clone(),
+                    hostname,
+                    url,
+                }
+            })
+            .collect();
         Self {
             hostname,
             url,
+            links,
             application,
         }
     }
@@ -180,6 +210,7 @@ pub async fn create(
             source: request.source,
             compose_file: request.compose_file,
             main_service: request.main_service,
+            addresses: request.addresses,
         }
         .try_into()?,
     };

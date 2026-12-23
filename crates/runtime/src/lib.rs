@@ -2,13 +2,18 @@ mod docker;
 mod lines;
 mod secrets;
 
-use std::{collections::HashMap, net::IpAddr, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::IpAddr,
+    path::PathBuf,
+};
 
 use async_trait::async_trait;
 use deply_compose::{Build, Service};
 use deply_core::{ApplicationId, CommitSha, DatabaseId, DeploymentId, Failure, ResourceLimits};
 use futures_util::stream::BoxStream;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -16,6 +21,8 @@ use tokio::{
 };
 
 pub use docker::DockerRuntime;
+
+const NETWORK_NAME_DIGITS: usize = 32;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
@@ -57,12 +64,29 @@ pub struct RepositoryFile {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    Source,
+    Data,
+    Missing,
+}
+
+pub struct PlacedFile {
+    pub path: String,
+    pub kind: FileKind,
+    pub checksum: String,
+}
+
 pub struct StackService {
     pub deployment_id: DeploymentId,
     pub application_id: ApplicationId,
     pub service: Service,
     pub is_main: bool,
+    pub has_address: bool,
     pub image_id: String,
+    pub files_revision: String,
+    pub containers: BTreeMap<String, String>,
     pub port: i32,
     pub secrets: Vec<String>,
     pub limits: ResourceLimits,
@@ -72,7 +96,7 @@ pub struct StackService {
 impl StackService {
     #[must_use]
     pub fn is_persistent(&self) -> bool {
-        !self.is_main && !self.service.mounts.is_empty()
+        !self.is_main && self.service.holds_data()
     }
 }
 
@@ -141,6 +165,12 @@ pub fn database_service(id: DatabaseId) -> String {
     format!("db-{id}")
 }
 
+#[must_use]
+pub fn network_name(container: &str) -> String {
+    let digest = hex::encode(Sha256::digest(container));
+    format!("deply-{}", &digest[..NETWORK_NAME_DIGITS])
+}
+
 pub struct PublishedPort {
     pub address: IpAddr,
     pub port: u16,
@@ -181,6 +211,12 @@ pub trait ContainerRuntime: Send + Sync {
         source: &BuildSource,
         paths: &[&str],
     ) -> Result<Option<RepositoryFile>, Failure>;
+    async fn place_files(
+        &self,
+        source: &BuildSource,
+        application_id: ApplicationId,
+        paths: &[String],
+    ) -> Result<Vec<PlacedFile>, Failure>;
     async fn pull_image(&self, reference: &str) -> Result<String, Failure>;
     async fn declared_volumes(&self, image_id: &str) -> Result<Vec<String>, RuntimeError>;
     async fn release_volumes(
@@ -239,4 +275,6 @@ pub trait ContainerRuntime: Send + Sync {
     ) -> Result<(), RuntimeError>;
     fn service_host(&self, service: &str) -> String;
     fn application_host(&self, id: DeploymentId) -> String;
+    fn stack_host(&self, id: DeploymentId, service: &str) -> String;
+    fn data_host(&self, id: ApplicationId, service: &str) -> String;
 }

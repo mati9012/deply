@@ -2,16 +2,18 @@ use std::{collections::HashMap, time::Duration};
 
 use bollard::{
     models::{
-        ContainerCreateBody, ContainerInspectResponse, EndpointSettings, HealthConfig,
-        HealthStatusEnum, HostConfig, Mount, MountType, NetworkConnectRequest,
-        NetworkDisconnectRequest, NetworkingConfig, RestartPolicyNameEnum,
+        ContainerCreateBody, ContainerInspectResponse, DeviceMapping, EndpointSettings,
+        HealthConfig, HealthStatusEnum, HostConfig, HostConfigCgroupnsModeEnum, Mount,
+        MountBindOptions, MountType, MountVolumeOptions, MountVolumeOptionsDriverConfig,
+        NetworkConnectRequest, NetworkDisconnectRequest, NetworkingConfig, ResourcesUlimits,
+        RestartPolicyNameEnum,
     },
     query_parameters::{
         CreateImageOptionsBuilder, InspectImageOptions, ListContainersOptionsBuilder,
         ListNetworksOptionsBuilder,
     },
 };
-use deply_compose::HealthCheck;
+use deply_compose::{HealthCheck, Mount as ComposeMount, MountSource, Options, Service};
 use deply_core::{ApplicationId, DeploymentId, Failure};
 use futures_util::{TryStreamExt, future::try_join_all};
 use sha2::{Digest, Sha256};
@@ -22,13 +24,17 @@ use super::{
     PIDS_LIMIT, REVISION_LABEL, ROLE_LABEL, STOP_TIMEOUT_SECONDS, is_connected_already, optional,
     rotated_logs,
 };
-use crate::{RuntimeError, ServiceState, ServiceStatus, StackService};
+use crate::{
+    ContainerRuntime, RuntimeError, ServiceState, ServiceStatus, StackService, network_name,
+};
 
 const DATA_ROLE: &str = "data";
 const APPLICATION_LABEL: &str = "deply.application";
 const CREATED_BY_LABEL: &str = "deply.created-by";
 pub const SERVICE_LABEL: &str = "deply.service";
 pub const HIDDEN_LABEL: &str = "deply.hidden";
+const WRITES_LABEL: &str = "deply.writes.";
+const DOCKER_SOCKETS: [&str; 2] = ["/var/run/docker.sock", "/run/docker.sock"];
 const DATA_STOP_TIMEOUT_SECONDS: i32 = 60;
 const PULL_TIMEOUT: Duration = Duration::from_mins(15);
 const CAPABILITIES: [&str; 5] = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"];
@@ -45,11 +51,11 @@ impl DockerRuntime {
     fn service_container(&self, service: &StackService) -> String {
         let name = &service.service.name;
         if service.is_persistent() {
-            self.resource_name(&format!("data-{}-{name}", service.application_id))
+            self.data_host(service.application_id, name)
         } else if service.is_main {
             self.main_container(service.deployment_id)
         } else {
-            format!("{}-{name}", self.main_container(service.deployment_id))
+            self.stack_host(service.deployment_id, name)
         }
     }
 
@@ -80,8 +86,20 @@ impl DockerRuntime {
         &self,
         id: DeploymentId,
     ) -> Result<Vec<String>, RuntimeError> {
-        self.list_names(&[("network", vec![self.stack_network(id)])])
-            .await
+        let has_service = || SERVICE_LABEL.to_owned();
+        let mut names = self
+            .list_names(&[
+                ("network", vec![self.stack_network(id)]),
+                ("label", vec![has_service()]),
+            ])
+            .await?;
+        for owner in [DEPLOYMENT_LABEL, CREATED_BY_LABEL] {
+            let labels = vec![format!("{owner}={id}"), has_service()];
+            names.extend(self.list_names(&[("label", labels)]).await?);
+        }
+        names.sort();
+        names.dedup();
+        Ok(names)
     }
 
     pub(super) async fn deployment_containers(
@@ -145,26 +163,101 @@ impl DockerRuntime {
         service: &StackService,
         kept: &[String],
     ) -> Result<(), RuntimeError> {
-        if service.service.mounts.is_empty() {
-            return Ok(());
+        let written = self.written_sources(service);
+        let mut users = Vec::new();
+        for source in &written {
+            let label = format!(
+                "{WRITES_LABEL}{}={source}",
+                hex::encode(Sha256::digest(source))
+            );
+            users.extend(self.list_names(&[("label", vec![label])]).await?);
         }
-        let volumes = service
-            .service
-            .mounts
-            .iter()
-            .map(|mount| self.volume_name(service.application_id, &mount.volume))
-            .collect();
-        let users = self.list_names(&[("volume", volumes)]).await?;
+        let volumes = volume_names(&service.service, |volume| {
+            self.volume_name(service.application_id, volume)
+        });
+        if !volumes.is_empty() {
+            users.extend(self.list_names(&[("volume", volumes)]).await?);
+        }
         let mut current = self.deployment_containers(service.deployment_id).await?;
-        current.extend(kept.iter().map(|name| self.data_container(service, name)));
+        current.extend(
+            kept.iter()
+                .map(|name| self.data_host(service.application_id, name)),
+        );
         for user in users.iter().filter(|user| !current.contains(user)) {
             self.stop(user, DATA_STOP_TIMEOUT_SECONDS).await?;
         }
         Ok(())
     }
 
-    fn data_container(&self, service: &StackService, name: &str) -> String {
-        self.resource_name(&format!("data-{}-{name}", service.application_id))
+    fn written_sources(&self, service: &StackService) -> Vec<String> {
+        service
+            .service
+            .mounts
+            .iter()
+            .filter(|mount| mount.holds_data)
+            .map(|mount| match &mount.source {
+                MountSource::Volume(volume) => {
+                    self.volume_name(service.application_id, &volume.name)
+                }
+                MountSource::SharedVolume(name) => name.clone(),
+                MountSource::Repository(path) => {
+                    format!("{}/{path}", self.files_volume(service.application_id))
+                }
+                MountSource::Server(path) => path.clone(),
+            })
+            .collect()
+    }
+
+    fn mount(&self, service: &StackService, mount: &ComposeMount) -> Mount {
+        let mut volume_options = MountVolumeOptions::default();
+        let mut bind_options = None;
+        let source = match &mount.source {
+            MountSource::Volume(volume) => {
+                if volume.driver.is_some() || !volume.driver_options.is_empty() {
+                    volume_options.driver_config = Some(MountVolumeOptionsDriverConfig {
+                        name: Some(volume.driver.clone().unwrap_or_else(|| "local".to_owned())),
+                        options: Some(volume.driver_options.clone().into_iter().collect()),
+                    });
+                }
+                self.volume_name(service.application_id, &volume.name)
+            }
+            MountSource::SharedVolume(name) => name.clone(),
+            MountSource::Repository(path) => {
+                volume_options.no_copy = Some(true);
+                volume_options.subpath = Some(path.clone()).filter(|path| !path.is_empty());
+                self.files_volume(service.application_id)
+            }
+            MountSource::Server(path) => {
+                bind_options = Some(MountBindOptions {
+                    create_mountpoint: Some(true),
+                    ..Default::default()
+                });
+                self.server_path(path)
+            }
+        };
+        Mount {
+            typ: Some(if bind_options.is_some() {
+                MountType::BIND
+            } else {
+                MountType::VOLUME
+            }),
+            source: Some(source),
+            target: Some(mount.path.clone()),
+            read_only: Some(mount.is_read_only),
+            volume_options: bind_options.is_none().then_some(volume_options),
+            bind_options,
+            ..Default::default()
+        }
+    }
+
+    fn server_path(&self, path: &str) -> String {
+        if self.is_rootless && DOCKER_SOCKETS.contains(&path) {
+            return self.socket.to_string_lossy().into_owned();
+        }
+        match (path.strip_prefix('~'), std::env::home_dir()) {
+            (Some(rest), Some(home)) => format!("{}{rest}", home.display()),
+            _ => path.to_owned(),
+        }
     }
 
     pub(super) async fn ensure_stack_service(
@@ -184,14 +277,24 @@ impl DockerRuntime {
         let revision = revision(service);
         let existing = optional(self.docker.inspect_container(&name, None).await)?;
         if existing.is_some_and(|container| label(&container, REVISION_LABEL) == Some(&revision)) {
-            self.join_stack(&name, &network, service).await?;
+            if own_namespace(service).is_none() {
+                self.join_stack(&name, &network, service).await?;
+            }
         } else {
             self.stop(&name, DATA_STOP_TIMEOUT_SECONDS).await?;
             self.remove(&name).await?;
             self.create(&name, self.service_body(service, &network, revision))
                 .await?;
-            self.join(&name, &shared, Vec::new()).await?;
-            if let Some(replaced) = service.replaces.filter(|_| service.is_persistent()) {
+            self.write_contents(&name, &service.service.contents)
+                .await?;
+            let joins_networks = own_namespace(service).is_none();
+            if joins_networks {
+                self.join(&name, &shared, vec![network_name(&name)]).await?;
+            }
+            if let Some(replaced) = service
+                .replaces
+                .filter(|_| joins_networks && service.is_persistent())
+            {
                 let network = self.stack_network(replaced);
                 if optional(self.docker.inspect_network(&network, None).await)?.is_some() {
                     self.join_stack(&name, &network, service).await?;
@@ -226,6 +329,14 @@ impl DockerRuntime {
             (HIDDEN_LABEL.to_owned(), stack_service.secrets.join("\n")),
             (REVISION_LABEL.to_owned(), revision),
         ]);
+        labels.extend(
+            self.written_sources(stack_service)
+                .into_iter()
+                .map(|source| {
+                    let key = hex::encode(Sha256::digest(&source));
+                    (format!("{WRITES_LABEL}{key}"), source)
+                }),
+        );
         let mut environment: Vec<String> = service
             .environment
             .iter()
@@ -234,18 +345,24 @@ impl DockerRuntime {
         if stack_service.is_main && !service.environment.contains_key("PORT") {
             environment.push(format!("PORT={}", stack_service.port));
         }
-        let memory = i64::from(stack_service.limits.memory_mb) * BYTES_PER_MEGABYTE;
+        let namespace = own_namespace(stack_service);
+        let is_shared = namespace.is_some();
+        let options = &service.options;
         ContainerCreateBody {
             image: Some(stack_service.image_id.clone()),
             entrypoint: service.entrypoint.clone(),
             cmd: service.command.clone(),
             env: Some(environment),
-            hostname: service.hostname.clone(),
+            hostname: service.hostname.clone().filter(|_| !is_shared),
+            domainname: options.domain.clone().filter(|_| !is_shared),
             user: service.user.clone(),
             working_dir: service.working_directory.clone(),
+            tty: Some(options.has_terminal),
+            open_stdin: Some(options.keeps_input_open),
+            stop_signal: options.stop_signal.clone(),
             healthcheck: service.health_check.as_ref().map(health_config),
             labels: Some(labels),
-            networking_config: Some(NetworkingConfig {
+            networking_config: (!is_shared).then(|| NetworkingConfig {
                 endpoints_config: Some(HashMap::from([(
                     network.to_owned(),
                     EndpointSettings {
@@ -255,33 +372,87 @@ impl DockerRuntime {
                 )])),
             }),
             host_config: Some(HostConfig {
-                network_mode: Some(network.to_owned()),
-                mounts: Some(
-                    service
-                        .mounts
-                        .iter()
-                        .map(|mount| Mount {
-                            typ: Some(MountType::VOLUME),
-                            source: Some(
-                                self.volume_name(stack_service.application_id, &mount.volume),
-                            ),
-                            target: Some(mount.path.clone()),
-                            read_only: Some(mount.is_read_only),
-                            ..Default::default()
-                        })
-                        .collect(),
-                ),
-                memory: Some(memory),
-                memory_swap: Some(memory),
-                nano_cpus: Some(self.nano_cpus(stack_service.limits)),
-                pids_limit: Some(PIDS_LIMIT),
-                cap_drop: Some(vec!["ALL".to_owned()]),
-                cap_add: Some(CAPABILITIES.map(str::to_owned).to_vec()),
-                security_opt: Some(vec!["no-new-privileges".to_owned()]),
-                init: Some(true),
-                log_config: Some(rotated_logs()),
-                ..Default::default()
+                network_mode: Some(namespace.unwrap_or_else(|| network.to_owned())),
+                ..self.host_config(stack_service)
             }),
+            ..Default::default()
+        }
+    }
+
+    fn host_config(&self, stack_service: &StackService) -> HostConfig {
+        let service = &stack_service.service;
+        let options = &service.options;
+        let memory = i64::from(stack_service.limits.memory_mb) * BYTES_PER_MEGABYTE;
+        let (dropped, added) = capabilities(options);
+        let shares_network = own_namespace(stack_service).is_some();
+        let list = |values: &Vec<String>| {
+            Some(values.clone()).filter(|values| !values.is_empty() && !shares_network)
+        };
+        let namespace = |mode: &Option<String>| {
+            mode.as_deref()
+                .map(|mode| container_namespace(stack_service, mode))
+        };
+        HostConfig {
+            mounts: Some(
+                service
+                    .mounts
+                    .iter()
+                    .map(|mount| self.mount(stack_service, mount))
+                    .collect(),
+            ),
+            memory: Some(memory),
+            memory_swap: Some(memory),
+            nano_cpus: Some(self.nano_cpus(stack_service.limits)),
+            pids_limit: Some(PIDS_LIMIT),
+            privileged: Some(options.is_privileged),
+            cap_drop: Some(dropped),
+            cap_add: Some(added),
+            security_opt: Some(options.security.clone().unwrap_or_else(|| {
+                if options.is_privileged {
+                    Vec::new()
+                } else {
+                    vec!["no-new-privileges".to_owned()]
+                }
+            })),
+            readonly_rootfs: Some(options.is_read_only && service.contents.is_empty()),
+            devices: Some(
+                options
+                    .devices
+                    .iter()
+                    .map(|device| mapping(device))
+                    .collect(),
+            ),
+            group_add: Some(options.groups.clone()),
+            dns: list(&options.dns),
+            dns_search: list(&options.dns_search),
+            dns_options: list(&options.dns_options),
+            extra_hosts: list(&options.extra_hosts),
+            sysctls: Some(options.kernel_settings.clone().into_iter().collect()),
+            tmpfs: Some(options.temporary_directories.clone().into_iter().collect()),
+            ulimits: Some(
+                options
+                    .limits
+                    .iter()
+                    .map(|limit| ResourcesUlimits {
+                        name: Some(limit.name.clone()),
+                        soft: Some(limit.soft),
+                        hard: Some(limit.hard),
+                    })
+                    .collect(),
+            ),
+            shm_size: options.shared_memory,
+            pid_mode: namespace(&options.pid),
+            ipc_mode: namespace(&options.ipc),
+            uts_mode: options.uts.clone(),
+            userns_mode: options.user_namespace.clone(),
+            cgroupns_mode: match options.cgroup.as_deref() {
+                Some("host") => Some(HostConfigCgroupnsModeEnum::HOST),
+                Some("private") => Some(HostConfigCgroupnsModeEnum::PRIVATE),
+                _ => None,
+            },
+            runtime: options.runtime.clone(),
+            init: Some(options.init.unwrap_or(true) && options.pid.is_none()),
+            log_config: Some(rotated_logs()),
             ..Default::default()
         }
     }
@@ -338,11 +509,11 @@ impl DockerRuntime {
                     .unwrap_or_default(),
                 state: service_state(&container),
                 is_main: name == main,
-                keeps_data: container.mounts.as_ref().is_some_and(|mounts| {
-                    mounts
-                        .iter()
-                        .any(|mount| is_named_volume(mount.name.as_deref(), &self.instance))
-                }),
+                keeps_data: container
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.labels.as_ref())
+                    .is_some_and(|labels| labels.keys().any(|key| key.starts_with(WRITES_LABEL))),
                 restarts: container.restart_count.unwrap_or_default(),
             });
         }
@@ -449,10 +620,6 @@ fn label<'a>(container: &'a ContainerInspectResponse, name: &str) -> Option<&'a 
     container.config.as_ref()?.labels.as_ref()?.get(name)
 }
 
-fn is_named_volume(name: Option<&str>, instance: &str) -> bool {
-    name.is_some_and(|name| name.starts_with(&format!("{instance}-volume-")))
-}
-
 fn service_state(container: &ContainerInspectResponse) -> ServiceState {
     let Some(state) = &container.state else {
         return ServiceState::Crashed;
@@ -478,10 +645,99 @@ fn service_state(container: &ContainerInspectResponse) -> ServiceState {
     }
 }
 
+fn own_namespace(service: &StackService) -> Option<String> {
+    if service.is_main || service.has_address {
+        return None;
+    }
+    let mode = service.service.options.network.as_deref()?;
+    let is_shared = matches!(mode, "host" | "none")
+        || mode.starts_with("service:")
+        || mode.starts_with("container:");
+    is_shared.then(|| container_namespace(service, mode))
+}
+
+fn container_namespace(service: &StackService, mode: &str) -> String {
+    let container = mode
+        .strip_prefix("service:")
+        .and_then(|name| service.containers.get(name));
+    container.map_or_else(|| mode.to_owned(), |name| format!("container:{name}"))
+}
+
+fn capabilities(options: &Options) -> (Vec<String>, Vec<String>) {
+    if options.is_privileged {
+        return (Vec::new(), Vec::new());
+    }
+    let is_dropped = |name: &str| {
+        ["ALL", name].iter().any(|name| {
+            options
+                .dropped_capabilities
+                .iter()
+                .any(|dropped| dropped == name)
+        })
+    };
+    let mut added = options.added_capabilities.clone();
+    added.extend(
+        CAPABILITIES
+            .iter()
+            .filter(|name| !is_dropped(name))
+            .map(|name| (*name).to_owned()),
+    );
+    added.sort();
+    added.dedup();
+    (vec!["ALL".to_owned()], added)
+}
+
+fn mapping(device: &str) -> DeviceMapping {
+    let mut parts = device.split(':').map(str::to_owned);
+    let source = parts.next().unwrap_or_default();
+    let mut part = |default: &str| {
+        parts
+            .next()
+            .filter(|part| !part.is_empty())
+            .unwrap_or_else(|| default.to_owned())
+    };
+    DeviceMapping {
+        path_in_container: Some(part(&source)),
+        cgroup_permissions: Some(part("rwm")),
+        path_on_host: Some(source),
+    }
+}
+
+fn volume_names(service: &Service, name: impl Fn(&str) -> String) -> Vec<String> {
+    service
+        .mounts
+        .iter()
+        .filter_map(|mount| match &mount.source {
+            MountSource::Volume(volume) => Some(name(&volume.name)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn revision(service: &StackService) -> String {
+    let shares_a_namespace = [
+        &service.service.options.network,
+        &service.service.options.pid,
+        &service.service.options.ipc,
+    ]
+    .iter()
+    .any(|mode| mode.is_some());
+    let deployment = shares_a_namespace.then_some(service.deployment_id);
+    let contents: Vec<&str> = service
+        .service
+        .contents
+        .iter()
+        .map(|content| content.text.as_str())
+        .collect();
     let definition = format!(
-        "{:?}|{}|{:?}|{}|{}",
-        service.service, service.image_id, service.limits, service.port, service.is_main
+        "{:?}|{}|{:?}|{}|{}|{}|{}|{contents:?}|{deployment:?}",
+        service.service,
+        service.image_id,
+        service.limits,
+        service.port,
+        service.is_main,
+        service.has_address,
+        service.files_revision,
     );
     hex::encode(Sha256::digest(definition))
 }

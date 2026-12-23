@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { Deployment, Sample, ServiceStatus } from "../api";
+import type { Application, Deployment, Sample, ServiceStatus } from "../api";
 import { memoryLabel } from "../components/settings-fields";
 import { DeploymentResult } from "../components/ui";
 import {
@@ -143,6 +143,7 @@ function Services({ application }: ApplicationContext) {
     `/apps/${application.id}/services`,
     { everyMs: METRICS_REFRESH_MS },
   );
+  const links = new Map(application.links.map((link) => [link.service, link]));
   if (services.length === 0) {
     return null;
   }
@@ -154,9 +155,7 @@ function Services({ application }: ApplicationContext) {
       {services.map((service) => (
         <div key={service.name} className="list-row">
           <span className="strong">{service.name}</span>
-          <span className="muted">
-            {service.is_main ? texts.main : service.keeps_data ? texts.keepsData : texts.private}
-          </span>
+          <ServiceRole service={service} link={links.get(service.name)} />
           <span className="title-row">
             <span className={`dot ${SERVICE_TONES[service.state]}`} aria-hidden />
             {texts.state[service.state]}
@@ -164,6 +163,28 @@ function Services({ application }: ApplicationContext) {
         </div>
       ))}
     </section>
+  );
+}
+
+function ServiceRole({
+  service,
+  link,
+}: {
+  service: ServiceStatus;
+  link: Application["links"][number] | undefined;
+}) {
+  const texts = useMessages().services;
+  if (link && !service.is_main) {
+    return (
+      <a href={link.url} target="_blank" rel="noreferrer">
+        {link.hostname}
+      </a>
+    );
+  }
+  return (
+    <span className="muted">
+      {service.is_main ? texts.main : service.keeps_data ? texts.keepsData : texts.private}
+    </span>
   );
 }
 

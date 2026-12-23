@@ -8,6 +8,6 @@ pub use id::{
 };
 pub use values::{
     ApplicationSource, BranchName, CommitSha, ComposePath, DomainName, EmailAddress, HealthPath,
-    InvalidValue, RegistrationCode, RepositoryName, ResourceLimits, ServiceName, Slug,
-    VariableName, VariableValue,
+    InvalidValue, RegistrationCode, RepositoryName, ResourceLimits, ServiceAddress,
+    ServiceAddresses, ServiceName, Slug, VariableName, VariableValue,
 };

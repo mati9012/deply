@@ -1,9 +1,18 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU16,
+    time::Duration,
+};
 
-use deply_compose::{Build, ComposeSource, Condition, Dependency, ImageSource, Stack, Variables};
-use deply_core::{ApplicationId, ApplicationSource, DeploymentId, Failure};
+use deply_compose::{
+    Build, ComposeSource, Condition, Dependency, ImageSource, Mount, MountSource, RepositoryFiles,
+    Service, Stack, Variables,
+};
+use deply_core::{
+    ApplicationId, ApplicationSource, CommitSha, DeploymentId, Failure, RepositoryName, ServiceName,
+};
 use deply_database::{ApplicationRecord, DatabaseError, LiveApplication};
-use deply_runtime::{BuildSource, ServiceState, StackService};
+use deply_runtime::{BuildSource, FileKind, ServiceState, StackService};
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, sleep};
 
@@ -15,15 +24,34 @@ const COMPOSE_FILES: [&str; 4] = [
     "docker-compose.yaml",
     "docker-compose.yml",
 ];
+const MAX_FILES: usize = 30;
 const DEPENDENCY_DEADLINE: Duration = Duration::from_mins(5);
 const DEPENDENCY_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Serialize, Deserialize)]
 pub struct Release {
-    file: String,
-    directory: String,
+    path: String,
+    files: RepositoryFiles,
     main_service: String,
     images: BTreeMap<String, String>,
+    repository: RepositoryName,
+    commit: CommitSha,
+    placed: Vec<ReleasedFile>,
+    pub addresses: Vec<ReleasedAddress>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ReleasedFile {
+    path: String,
+    kind: FileKind,
+    checksum: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ReleasedAddress {
+    pub service: ServiceName,
+    pub port: NonZeroU16,
+    pub keeps_data: bool,
 }
 
 pub struct BuiltVersion {
@@ -47,42 +75,104 @@ impl Release {
     }
 
     pub fn stack(&self, environment: &Environment) -> Result<Stack, Failure> {
-        read_stack(
-            &self.file,
-            &self.directory,
-            Some(&self.main_service),
-            environment,
-        )
+        let mut stack = read_stack(&ComposeSource {
+            path: &self.path,
+            files: &self.files,
+            main_service: Some(&self.main_service),
+            port: None,
+            variables: &variables(environment),
+        })?;
+        self.mark_sources(&mut stack);
+        Ok(stack)
+    }
+
+    fn mark_sources(&self, stack: &mut Stack) {
+        for service in &mut stack.services {
+            for mount in &mut service.mounts {
+                if self
+                    .placed_at(mount)
+                    .is_some_and(|file| file.kind == FileKind::Source)
+                {
+                    mount.holds_data = false;
+                }
+            }
+        }
+    }
+
+    fn placed_at(&self, mount: &Mount) -> Option<&ReleasedFile> {
+        let MountSource::Repository(path) = &mount.source else {
+            return None;
+        };
+        self.placed.iter().find(|file| file.path == *path)
+    }
+
+    fn revision_of(&self, service: &Service) -> String {
+        service
+            .mounts
+            .iter()
+            .filter_map(|mount| self.placed_at(mount))
+            .map(|file| file.checksum.as_str())
+            .collect()
     }
 }
 
-fn read_stack(
-    text: &str,
-    directory: &str,
-    main_service: Option<&str>,
-    environment: &Environment,
-) -> Result<Stack, Failure> {
-    let variables: Variables = environment
+fn variables(environment: &Environment) -> Variables {
+    environment
         .variables
         .iter()
         .map(|variable| (variable.name.clone(), variable.value.clone()))
+        .collect()
+}
+
+fn read_stack(source: &ComposeSource<'_>) -> Result<Stack, Failure> {
+    Stack::read(source)
+        .map_err(|rejected| Failure::permanent("compose_rejected", rejected.0.join("\n")))
+}
+
+fn repository_paths(stack: &Stack) -> Vec<String> {
+    let paths: BTreeSet<String> = stack
+        .services
+        .iter()
+        .flat_map(|service| &service.mounts)
+        .filter_map(|mount| match &mount.source {
+            MountSource::Repository(path) => Some(path.clone()),
+            _ => None,
+        })
         .collect();
-    Stack::read(&ComposeSource {
-        text,
-        directory,
-        main_service,
-        variables: &variables,
-    })
-    .map_err(|rejected| Failure::permanent("compose_rejected", rejected.0.join("\n")))
+    paths.into_iter().collect()
 }
 
 pub fn data_services(stack: &Stack) -> Vec<String> {
     stack
         .services
         .iter()
-        .filter(|service| service.name != stack.main && !service.mounts.is_empty())
+        .filter(|service| service.name != stack.main && service.holds_data())
         .map(|service| service.name.clone())
         .collect()
+}
+
+fn released_addresses(
+    application: &ApplicationRecord,
+    stack: &Stack,
+) -> Result<Vec<ReleasedAddress>, Failure> {
+    let mut addresses = Vec::new();
+    for address in application.addresses.iter() {
+        let name = address.service.as_str();
+        let Some(service) = stack.services.iter().find(|service| service.name == name) else {
+            return Err(Failure::permanent(
+                "compose_rejected",
+                format!("{name} has an address in the settings, but it is not a started service."),
+            ));
+        };
+        if name != stack.main {
+            addresses.push(ReleasedAddress {
+                service: address.service.clone(),
+                port: address.port,
+                keeps_data: service.holds_data(),
+            });
+        }
+    }
+    Ok(addresses)
 }
 
 impl DeploymentEngine {
@@ -117,19 +207,19 @@ impl DeploymentEngine {
                     format!("The repository has no {}.", paths.join(", ")),
                 )
             })?;
-        let directory = file
-            .path
-            .rsplit_once('/')
-            .map_or("", |(directory, _)| directory);
-        let stack = read_stack(
-            &file.text,
-            directory,
-            application
-                .main_service
-                .as_ref()
-                .map(deply_core::ServiceName::as_str),
-            environment,
-        )?;
+        let mut release = Release {
+            path: file.path.clone(),
+            files: RepositoryFiles::from([(file.path, Some(file.text))]),
+            main_service: String::new(),
+            images: BTreeMap::new(),
+            repository: application.repository.clone(),
+            commit: source.commit.clone(),
+            placed: Vec::new(),
+            addresses: Vec::new(),
+        };
+        let stack = self
+            .read_release(application, source, &mut release, environment)
+            .await?;
         log.write(&format!(
             "Found {} in {}. {} gets the address.",
             stack
@@ -138,44 +228,19 @@ impl DeploymentEngine {
                 .map(|service| service.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),
-            file.path,
+            release.path,
             stack.main
         ))
         .await;
         for note in &stack.notes {
             log.write(note).await;
         }
-        let mut images = BTreeMap::new();
-        for service in &stack.services {
-            let name = &service.name;
-            let image_id = match &service.image {
-                ImageSource::Build(build) => {
-                    log.write(&format!("Building {name}.")).await;
-                    self.runtime.build(source, build, name).await?
-                }
-                ImageSource::Pull(reference) => {
-                    log.write(&format!("Downloading the image of {name}."))
-                        .await;
-                    self.runtime.pull_image(reference).await?
-                }
-            };
-            if service.mounts.is_empty() {
-                for path in self.runtime.declared_volumes(&image_id).await? {
-                    log.write(&format!(
-                        "{name}: {path} has no named volume, so its data is lost with the next deployment."
-                    ))
-                    .await;
-                }
-            }
-            images.insert(name.clone(), image_id);
-        }
-        let image_id = images.get(&stack.main).cloned().unwrap_or_default();
-        let release = Release {
-            directory: directory.to_owned(),
-            main_service: stack.main,
-            file: file.text,
-            images,
-        };
+        release.images = self.prepare_images(&stack, source, log).await?;
+        release.main_service.clone_from(&stack.main);
+        release.placed = self.place_files(source, application.id, &stack).await?;
+        let stack = release.stack(environment)?;
+        release.addresses = released_addresses(application, &stack)?;
+        let image_id = release.images.get(&stack.main).cloned().unwrap_or_default();
         let compose = serde_json::to_string(&release).map_err(|error| {
             tracing::error!(?error, "a Compose release could not be written");
             Failure::permanent("compose_rejected", "The Compose file could not be saved.")
@@ -184,6 +249,166 @@ impl DeploymentEngine {
             image_id,
             compose: Some(compose),
         })
+    }
+
+    async fn read_release(
+        &self,
+        application: &ApplicationRecord,
+        source: &BuildSource,
+        release: &mut Release,
+        environment: &Environment,
+    ) -> Result<Stack, Failure> {
+        let variables = variables(environment);
+        loop {
+            let compose = ComposeSource {
+                path: &release.path,
+                files: &release.files,
+                main_service: application.main_service.as_ref().map(ServiceName::as_str),
+                port: u16::try_from(application.port).ok(),
+                variables: &variables,
+            };
+            let missing = Stack::missing_files(&compose);
+            if missing.is_empty() {
+                return read_stack(&compose);
+            }
+            if release.files.len() + missing.len() > MAX_FILES {
+                return Err(Failure::permanent(
+                    "compose_rejected",
+                    format!("The Compose file uses more than {MAX_FILES} files."),
+                ));
+            }
+            for path in missing {
+                let file = self.runtime.read_first_file(source, &[&path]).await?;
+                release.files.insert(path, file.map(|file| file.text));
+            }
+        }
+    }
+
+    async fn prepare_images(
+        &self,
+        stack: &Stack,
+        source: &BuildSource,
+        log: &DeploymentLog,
+    ) -> Result<BTreeMap<String, String>, Failure> {
+        let mut images = BTreeMap::new();
+        let mut prepared: Vec<(&ImageSource, String)> = Vec::new();
+        for service in &stack.services {
+            let name = &service.name;
+            let known = prepared
+                .iter()
+                .find(|(image, _)| *image == &service.image)
+                .map(|(_, image_id)| image_id.clone());
+            let image_id = match (known, &service.image) {
+                (Some(image_id), _) => image_id,
+                (None, ImageSource::Build(build)) => {
+                    log.write(&format!("Building {name}.")).await;
+                    self.runtime
+                        .build(source, build, &name.to_lowercase())
+                        .await?
+                }
+                (None, ImageSource::Pull(reference)) => {
+                    log.write(&format!("Downloading the image of {name}."))
+                        .await;
+                    self.runtime.pull_image(reference).await?
+                }
+            };
+            for path in self.runtime.declared_volumes(&image_id).await? {
+                if service
+                    .mounts
+                    .iter()
+                    .all(|mount| !path.starts_with(&mount.path))
+                {
+                    log.write(&format!(
+                        "{name}: {path} has no named volume, so its data is lost with the next deployment."
+                    ))
+                    .await;
+                }
+            }
+            prepared.push((&service.image, image_id.clone()));
+            images.insert(name.clone(), image_id);
+        }
+        Ok(images)
+    }
+
+    async fn place_files(
+        &self,
+        source: &BuildSource,
+        application_id: ApplicationId,
+        stack: &Stack,
+    ) -> Result<Vec<ReleasedFile>, Failure> {
+        let paths = repository_paths(stack);
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placed = self
+            .runtime
+            .place_files(source, application_id, &paths)
+            .await?;
+        let missing: Vec<&str> = placed
+            .iter()
+            .filter(|file| file.kind == FileKind::Missing)
+            .map(|file| file.path.as_str())
+            .collect();
+        let required = stack
+            .services
+            .iter()
+            .flat_map(|service| &service.mounts)
+            .filter(|mount| mount.is_required)
+            .find_map(|mount| match &mount.source {
+                MountSource::Repository(path) if missing.contains(&path.as_str()) => Some(path),
+                _ => None,
+            });
+        if let Some(path) = required {
+            return Err(Failure::permanent(
+                "compose_rejected",
+                format!(
+                    "{path} is not in the repository. Replace file with environment in the secrets or configs of the Compose file and set the value in Deply."
+                ),
+            ));
+        }
+        Ok(placed
+            .into_iter()
+            .map(|file| ReleasedFile {
+                path: file.path,
+                kind: file.kind,
+                checksum: file.checksum,
+            })
+            .collect())
+    }
+
+    pub(crate) async fn place_released_files(
+        &self,
+        application_id: ApplicationId,
+        deployment_id: DeploymentId,
+        release: &Release,
+        log: &DeploymentLog,
+    ) -> Result<(), Failure> {
+        if release.placed.is_empty() {
+            return Ok(());
+        }
+        let token = self.open_repository(&release.repository).await?;
+        let source = BuildSource {
+            deployment_id,
+            clone_url: self.github.clone_url(&release.repository),
+            access_token: token.as_ref().map(|token| token.expose().to_owned()),
+            commit: release.commit.clone(),
+            secrets: Vec::new(),
+            log: log.sender(),
+        };
+        let paths: Vec<String> = release
+            .placed
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        let placed = self
+            .runtime
+            .place_files(&source, application_id, &paths)
+            .await;
+        if let Some(token) = &token {
+            self.github.revoke(token).await;
+        }
+        placed?;
+        Ok(())
     }
 
     pub(crate) async fn start_stack(
@@ -199,6 +424,21 @@ impl DeploymentEngine {
         } else {
             Vec::new()
         };
+        let containers: BTreeMap<String, String> = stack
+            .services
+            .iter()
+            .map(|service| {
+                let name = service.name.as_str();
+                let container = if name == stack.main {
+                    self.runtime.application_host(start.deployment_id)
+                } else if service.holds_data() {
+                    self.runtime.data_host(start.application.id, name)
+                } else {
+                    self.runtime.stack_host(start.deployment_id, name)
+                };
+                (name.to_owned(), container)
+            })
+            .collect();
         for service in stack.services {
             let is_present = running
                 .iter()
@@ -215,6 +455,12 @@ impl DeploymentEngine {
                 deployment_id: start.deployment_id,
                 application_id: start.application.id,
                 is_main: service.name == stack.main,
+                has_address: release
+                    .addresses
+                    .iter()
+                    .any(|address| address.service.as_str() == service.name),
+                files_revision: release.revision_of(&service),
+                containers: containers.clone(),
                 image_id: image_id.unwrap_or_default(),
                 port: start.port,
                 secrets: environment.secrets(),
@@ -293,11 +539,25 @@ impl DeploymentEngine {
         }
     }
 
-    pub(crate) async fn revive(&self, id: ApplicationId) -> Result<(), ControlError> {
+    pub(crate) async fn revive(
+        &self,
+        id: ApplicationId,
+        failed: DeploymentId,
+    ) -> Result<(), ControlError> {
         let live = match self.database.find_live_application(id).await {
             Err(DatabaseError::NotDeployed) => return Ok(()),
             live => live?,
         };
+        if let Some(compose) = &live.compose {
+            let log = DeploymentLog::open(self.database.clone(), self.events.clone(), failed);
+            let placed = self
+                .place_released_files(id, failed, &Release::read(compose)?, &log)
+                .await;
+            log.close().await;
+            if let Err(failure) = placed {
+                tracing::error!(deployment = %failed, ?failure, "files of the live version were not restored");
+            }
+        }
         if live.compose.is_some() && !live.application.is_stopped {
             self.launch(&live, true).await?;
         }

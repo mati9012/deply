@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use deply_core::{ApplicationId, DomainId, DomainName, UserId};
+use deply_core::{ApplicationId, DomainId, DomainName, ServiceName, UserId};
 use time::OffsetDateTime;
 
 use crate::{AuditEntry, AuditResult, Database, DatabaseError, DomainRecord, audit::insert_audit};
@@ -36,17 +36,21 @@ impl Database {
         &self,
         application_id: ApplicationId,
         hostname: &DomainName,
+        service: Option<&ServiceName>,
         user_id: UserId,
         ip: IpAddr,
     ) -> Result<DomainRecord, DatabaseError> {
         let id = DomainId::generate();
         let mut transaction = self.pool.begin().await?;
-        sqlx::query("INSERT INTO domains (id, application_id, hostname) VALUES ($1, $2, $3)")
-            .bind(id)
-            .bind(application_id)
-            .bind(hostname)
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::query(
+            "INSERT INTO domains (id, application_id, hostname, service) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(id)
+        .bind(application_id)
+        .bind(hostname)
+        .bind(service)
+        .execute(&mut *transaction)
+        .await?;
         insert_audit(
             &mut *transaction,
             AuditEntry {

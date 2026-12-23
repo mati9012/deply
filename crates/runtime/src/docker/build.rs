@@ -7,7 +7,7 @@ use bollard::{
     query_parameters::{AttachContainerOptionsBuilder, ImportImageOptions, InspectImageOptions},
 };
 use bytes::Bytes;
-use deply_compose::Build;
+use deply_compose::{Build, is_remote};
 use deply_core::{DeploymentId, Failure};
 use futures_util::{Stream, StreamExt, TryStreamExt, stream};
 use tokio::{sync::mpsc, time::timeout};
@@ -24,6 +24,8 @@ const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024 * 1024;
 const PENDING_IMAGE_CHUNKS: usize = 16;
 
 const MAX_FILE_BYTES: usize = 64 * 1024;
+const MAX_EXPORT_BYTES: usize = 128 * 1024 * 1024;
+const EXPORT_FILES: &str = include_str!("export-files.sh");
 const READ_FIRST_FILE: &str = include_str!("read-first-file.sh");
 const TOKEN_VARIABLE: &str = "DEPLY_REPOSITORY_TOKEN";
 
@@ -37,7 +39,12 @@ pub async fn image(
 ) -> Result<String, Failure> {
     let tag = format!("{}/{}:{tag}", runtime.instance, source.deployment_id);
     let mut command = vec!["buildctl-daemonless.sh".to_owned()];
-    command.extend(build_command(source, &build.context));
+    let mut arguments = build_command(source, &build.context);
+    if is_remote(&build.context) {
+        arguments.retain(|argument| !argument.starts_with("--opt=context="));
+        arguments.push(format!("--opt=context={}", build.context));
+    }
+    command.extend(arguments);
     command.push(format!("--opt=filename={}", build.dockerfile));
     command.push(format!("--output=type=docker,name={tag}"));
     if let Some(target) = &build.target {
@@ -83,12 +90,44 @@ pub async fn first_file(
     }))
 }
 
-async fn collect_file(mut chunks: mpsc::Receiver<ImageChunk>) -> Result<String, RuntimeError> {
+pub async fn exported_files(
+    runtime: &DockerRuntime,
+    source: &BuildSource,
+    paths: &[String],
+) -> Result<Vec<u8>, Failure> {
+    let paths: Vec<String> = paths.iter().map(|path| format!("./{path}")).collect();
+    let mut command = vec![
+        "sh".to_owned(),
+        "-euc".to_owned(),
+        EXPORT_FILES.to_owned(),
+        paths.join("\n"),
+    ];
+    command.extend(build_command(source, ""));
+    let (result, exported) = run(runtime, source, command, collect).await?;
+    result?;
+    let exported = exported?;
+    if exported.len() > MAX_EXPORT_BYTES {
+        return Err(Failure::permanent(
+            "compose_rejected",
+            "The files mounted from the repository are larger than 128 MB.",
+        ));
+    }
+    Ok(exported)
+}
+
+async fn collect(mut chunks: mpsc::Receiver<ImageChunk>) -> Result<Vec<u8>, RuntimeError> {
     let mut contents = Vec::new();
     while let Some(chunk) = chunks.recv().await {
-        contents.extend_from_slice(&chunk.map_err(DockerError::from)?);
+        let chunk = chunk.map_err(DockerError::from)?;
+        if contents.len() <= MAX_EXPORT_BYTES {
+            contents.extend_from_slice(&chunk);
+        }
     }
-    Ok(String::from_utf8_lossy(&contents).into_owned())
+    Ok(contents)
+}
+
+async fn collect_file(chunks: mpsc::Receiver<ImageChunk>) -> Result<String, RuntimeError> {
+    Ok(String::from_utf8_lossy(&collect(chunks).await?).into_owned())
 }
 
 async fn run<T, F: Future<Output = Result<T, RuntimeError>>>(

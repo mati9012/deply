@@ -1,10 +1,12 @@
 use deply_core::{
     ApplicationId, ApplicationSource, BackupId, BranchName, CommitSha, ComposePath, DatabaseId,
     DeploymentId, DeploymentStatus, DomainId, DomainName, HealthPath, ProjectId, RepositoryName,
-    ResourceLimits, ServiceName, Slug, UserId, VariableName, Version,
+    ResourceLimits, ServiceAddresses, ServiceName, Slug, UserId, VariableName, Version,
 };
+use std::collections::HashMap;
+
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, types::Json};
 use time::OffsetDateTime;
 
 #[derive(Clone, Debug, FromRow)]
@@ -36,6 +38,7 @@ pub struct ApplicationSettings {
     pub source: ApplicationSource,
     pub compose_file: Option<ComposePath>,
     pub main_service: Option<ServiceName>,
+    pub addresses: ServiceAddresses,
 }
 
 #[derive(Clone, Debug, Serialize, FromRow)]
@@ -53,6 +56,9 @@ pub struct ApplicationRecord {
     pub source: ApplicationSource,
     pub compose_file: Option<ComposePath>,
     pub main_service: Option<ServiceName>,
+    pub addresses: Json<ServiceAddresses>,
+    #[serde(skip)]
+    pub service_domains: Json<HashMap<String, DomainName>>,
     pub live_deployment_id: Option<DeploymentId>,
     pub is_stopped: bool,
     pub domain: Option<DomainName>,
@@ -74,6 +80,11 @@ impl ApplicationRecord {
     #[must_use]
     pub fn hostname(&self) -> String {
         format!("{}.{}.localhost", self.name, self.project_name)
+    }
+
+    #[must_use]
+    pub fn service_hostname(&self, service: &ServiceName) -> String {
+        format!("{}.{}", service.as_str().to_lowercase(), self.hostname())
     }
 }
 
@@ -152,6 +163,7 @@ pub struct DomainRecord {
     pub application_name: Slug,
     pub project_name: Slug,
     pub hostname: DomainName,
+    pub service: Option<ServiceName>,
     pub found_addresses: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
