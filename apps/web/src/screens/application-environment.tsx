@@ -1,7 +1,9 @@
 import { type FormEvent, useState } from "react";
 import { type Environment, type Variable, post, remove, saveVariable } from "../api";
+import { EnvironmentUpload } from "../components/environment-upload";
 import { ErrorNotice, Loading } from "../components/ui";
 import { ValueInput, VariableInputs } from "../components/variable-inputs";
+import type { EnvironmentFile } from "../environment-file";
 import { formatMoment } from "../format";
 import { useLanguage, useMessages } from "../language";
 import { useAction, useResource } from "../live";
@@ -30,6 +32,7 @@ export function ApplicationEnvironment() {
       {data.is_restart_needed && (
         <RestartNotice applicationId={application.id} onRestarted={reload} />
       )}
+      <FileImport applicationId={application.id} saved={data.variables} reload={reload} />
       <VariableGroup title={texts.variables} hint={texts.variablesHint} {...group(false)} />
       <VariableGroup title={texts.secrets} hint={texts.secretsHint} {...group(true)} />
     </>
@@ -77,6 +80,73 @@ function RestartNotice({
       </div>
       {error && <ErrorNotice error={error} />}
     </>
+  );
+}
+
+function FileImport({
+  applicationId,
+  saved,
+  reload,
+}: {
+  applicationId: string;
+  saved: Variable[];
+  reload: () => void;
+}) {
+  const messages = useMessages();
+  const { environment: texts } = messages;
+  const [file, setFile] = useState<EnvironmentFile>();
+  const { isBusy, error, run } = useAction();
+  const existing = new Map(saved.map((variable) => [variable.name, variable]));
+  const managed = (file?.variables ?? []).filter(({ name }) => existing.get(name)?.database_name);
+  const variables = (file?.variables ?? []).filter((variable) => !managed.includes(variable));
+  const replaced = variables.filter(({ name }) => existing.has(name));
+  const skipped = [...(file?.skipped ?? []), ...managed.map(({ name }) => name)];
+  const names = (list: { name: string }[]) => list.map(({ name }) => name).join(", ");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    run(async () => {
+      try {
+        for (const variable of variables) {
+          const isPlain = existing.get(variable.name)?.is_secret === false;
+          await saveVariable(applicationId, {
+            ...variable,
+            is_secret: variable.is_secret && !isPlain,
+          });
+        }
+        setFile(undefined);
+      } finally {
+        reload();
+      }
+    });
+  };
+  return (
+    <section className="stack">
+      <div className="actions upload-row">
+        <EnvironmentUpload onRead={setFile} />
+        <span className="muted">{texts.uploadHint}</span>
+      </div>
+      {file && (
+        <form className="card stack upload-review" aria-label={texts.upload} onSubmit={submit}>
+          <p className="strong">{texts.fileFound(variables.length)}</p>
+          <p className="mono">{names(variables)}</p>
+          {replaced.length > 0 && <p>{texts.fileReplaces(names(replaced))}</p>}
+          {skipped.length > 0 && <p className="muted">{texts.fileSkipped(skipped.join(", "))}</p>}
+          <div className="actions">
+            <button type="button" className="button" onClick={() => setFile(undefined)}>
+              {messages.cancel}
+            </button>
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={isBusy || variables.length === 0}
+            >
+              {texts.saveAll}
+            </button>
+          </div>
+          {error && <ErrorNotice error={error} />}
+        </form>
+      )}
+    </section>
   );
 }
 

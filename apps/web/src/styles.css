@@ -852,6 +852,20 @@ input::placeholder {
   outline-offset: 2px;
 }
 
+.upload-row {
+  align-items: center;
+}
+
+.upload-review {
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+
+.upload:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

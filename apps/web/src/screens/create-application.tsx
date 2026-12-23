@@ -10,6 +10,7 @@ import {
   put,
   saveVariable,
 } from "../api";
+import { EnvironmentUpload } from "../components/environment-upload";
 import { DomainInput, toHostname } from "../components/domain-input";
 import { SLUG_PATTERN, useProjectChoice } from "../components/project-choice";
 import {
@@ -46,6 +47,7 @@ function CreateApplicationForm({
   const [name, setName] = useState("");
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [variables, setVariables] = useState<VariableDraft[]>([]);
+  const [skipped, setSkipped] = useState<string[]>([]);
   const [domain, setDomain] = useState("");
   const { data: domains } = useDomains();
   const [created, setCreated] = useState<Application>();
@@ -130,7 +132,22 @@ function CreateApplicationForm({
               <button type="button" className="button" onClick={() => addVariable(true)}>
                 {messages.environment.addSecret}
               </button>
+              <EnvironmentUpload
+                onRead={(file) => {
+                  const names = new Set(file.variables.map((variable) => variable.name));
+                  setVariables([
+                    ...variables.filter((variable) => !names.has(variable.name)),
+                    ...file.variables,
+                  ]);
+                  setSkipped(file.skipped);
+                }}
+              />
             </div>
+            {skipped.length > 0 && (
+              <p className="muted" role="status">
+                {messages.environment.fileSkipped(skipped.join(", "))}
+              </p>
+            )}
           </FormSection>
           {domains?.server_address && (
             <FormSection title={messages.domains.singular} hint={messages.domains.formHint}>

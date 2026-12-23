@@ -20,6 +20,7 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Deployment history, build logs and live events over WebSocket
 - Restoring an earlier version without a build, cancelling a deployment
 - Stopping, starting and restarting applications
+- Uploading a `.env` file; it is read in the browser and saved as secrets
 - Environment variables and encrypted secrets that cannot be read back
 - Live application logs with search and levels, secrets masked
 - Your own domains with DNS checks and automatic HTTPS certificates
