@@ -482,8 +482,8 @@ export const pl: Messages = {
       hint: "Zwykle to chwilowe. Spróbuj ponownie za kilka minut.",
     },
     health_check_failed: {
-      title: "Aplikacja nie odpowiedziała na health check.",
-      hint: "Sprawdź, czy nasłuchuje na ustawionym porcie na wszystkich interfejsach i odpowiada na ścieżkę health checku statusem 200.",
+      title: "Aplikacja nie przeszła health checku.",
+      hint: "Sprawdź, czy nasłuchuje na ustawionym porcie na wszystkich interfejsach i czy ścieżka health checku istnieje. Jeśli aplikacja nie ma takiej strony, ustaw w ustawieniach ścieżkę /.",
     },
     image_too_large: {
       title: "Obraz jest za duży.",

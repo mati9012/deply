@@ -345,13 +345,26 @@ fn assert_isolated(stack: &Stack, main: &str, database: &str, worker: &str) -> R
     for name in ["db", "shop-db"] {
         docker(&["exec", worker, "nc", "-z", name, "5432"])?;
     }
-    let own_address = docker(&["exec", database, "hostname", "-i"])?;
-    let seen_address = docker(&["exec", worker, "nslookup", "db"])?;
-    let first_address = own_address.split_whitespace().next().unwrap_or_default();
-    assert!(
-        seen_address.contains(first_address),
-        "{own_address} {seen_address}"
-    );
+    let addresses = docker(&["exec", database, "hostname", "-i"])?;
+    let own_address = addresses.split_whitespace().next().context("no address")?;
+    docker(&[
+        "exec",
+        "--detach",
+        database,
+        "nc",
+        "-l",
+        "-s",
+        own_address,
+        "-p",
+        "5555",
+    ])?;
+    docker(&[
+        "exec",
+        worker,
+        "sh",
+        "-c",
+        "for try in 1 2 3 4 5; do nc -z db 5555 && exit; sleep 1; done; exit 1",
+    ])?;
     Ok(())
 }
 

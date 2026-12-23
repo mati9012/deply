@@ -483,8 +483,8 @@ export const en = {
       hint: "This is usually temporary. Try again in a few minutes.",
     },
     health_check_failed: {
-      title: "The application did not answer its health check.",
-      hint: "Check that it listens on the configured port on all interfaces and answers the health check path with status 200.",
+      title: "The application did not pass its health check.",
+      hint: "Check that it listens on the configured port on all interfaces and that the health check path exists. If the application has no such page, set the path to / in the settings.",
     },
     image_too_large: {
       title: "The image is too large.",

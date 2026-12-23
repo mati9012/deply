@@ -418,22 +418,14 @@ impl DeploymentEngine {
                     format!("The application stopped with exit code {code} before it was ready."),
                 );
             }
-            if self
-                .proxy
-                .is_candidate_healthy(&application.health_path)
-                .await
-            {
+            let status = self.proxy.candidate_status(&application.health_path).await;
+            if status.is_some_and(|status| (200..300).contains(&status)) {
                 return Ok(());
             }
             if Instant::now() >= deadline {
                 break Failure::permanent(
                     "health_check_failed",
-                    format!(
-                        "The application did not answer {} on port {} within {} seconds.",
-                        application.health_path,
-                        application.port,
-                        HEALTH_DEADLINE.as_secs()
-                    ),
+                    health_failure(application, status),
                 );
             }
             sleep(HEALTH_INTERVAL).await;
@@ -529,6 +521,24 @@ impl DeploymentEngine {
         self.changed(application, id);
         Ok(())
     }
+}
+
+fn health_failure(application: &ApplicationRecord, status: Option<u16>) -> String {
+    let path = &application.health_path;
+    let seconds = HEALTH_DEADLINE.as_secs();
+    status.map_or_else(
+        || {
+            format!(
+                "The application did not answer {path} on port {} within {seconds} seconds.",
+                application.port
+            )
+        },
+        |status| {
+            format!(
+                "The application answered {path} with status {status} instead of 200 for {seconds} seconds."
+            )
+        },
+    )
 }
 
 fn container_for(
