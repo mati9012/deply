@@ -3,6 +3,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     str::FromStr,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -19,6 +20,7 @@ const STATE_DIRECTORY: &str = ".local/state/deply";
 const INSTANCE: &str = "deply";
 const ROOTFUL_SOCKET: &str = "/var/run/docker.sock";
 
+const PUSH_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const MINIMUM_FREE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 pub struct Config {
@@ -31,6 +33,7 @@ pub struct Config {
     pub backup_directory: PathBuf,
     pub database: PgConnectOptions,
     pub github: GitHub,
+    pub push_check_interval: Duration,
     pub runtime: RuntimeConfig,
 }
 
@@ -60,6 +63,7 @@ impl Config {
                 .parse()
                 .map_err(|_| anyhow!("DATABASE_URL is not a valid PostgreSQL address"))?,
             github: GitHub::connect()?,
+            push_check_interval: PUSH_CHECK_INTERVAL,
             runtime: RuntimeConfig {
                 instance: INSTANCE.to_owned(),
                 socket: docker_socket(),

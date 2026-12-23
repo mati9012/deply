@@ -415,6 +415,16 @@ export const en = {
   settings: {
     description: "Changes apply from the next deployment. The live version is not affected.",
     saved: "Saved. Deploy to use the new settings.",
+    push: {
+      title: "Deploy on push",
+      on: "New commits deploy themselves",
+      onHint: (branch: string) =>
+        `Deply checks ${branch} on GitHub every minute and deploys new commits. A stopped application waits until you start it.`,
+      off: "New commits wait for you",
+      offHint: "Turn this on to deploy each push to the branch within about a minute.",
+      enable: "Deploy on push",
+      disable: "Stop deploying on push",
+    },
   },
   deployment: {
     title: {

@@ -24,6 +24,7 @@ const GIT_IMAGE: &str = "deply-e2e-git-server";
 const GIT_HOST: &str = "git-server.test";
 const FIRST_EPHEMERAL_PORT: u16 = 32768;
 static NEXT_PORT: AtomicU16 = AtomicU16::new(20000);
+const PUSH_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 const READY_DEADLINE: Duration = Duration::from_secs(60);
 const DEPLOYMENT_DEADLINE: Duration = Duration::from_secs(180);
 pub const BASE: &str = "FROM scratch\nADD base.tar /";
@@ -154,6 +155,7 @@ impl Stack {
                 self.github.url().parse()?,
                 Client::builder().no_proxy().resolve(GIT_HOST, git_address),
             )?,
+            push_check_interval: PUSH_CHECK_INTERVAL,
             runtime: RuntimeConfig {
                 instance: self.instance.clone(),
                 socket: docker_socket()?,

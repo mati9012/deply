@@ -83,6 +83,8 @@ Właściciel łączy GitHub z panelu. Deply wysyła GitHubowi manifest prywatnej
 
 Przy każdym buildzie Deply pyta, czy aplikacja widzi repozytorium. Jeśli tak, tworzy token ograniczony do tego repozytorium i daje go BuildKitowi; jeśli nie, czyta repozytorium jako publiczne. GitHub nigdy nie musi łączyć się z serwerem, więc działa to z panelem na adresie loopback.
 
+Wdrażanie po pushu też nie wymaga adresu: Deply co minutę pyta o najnowszy commit na gałęzi i wdraża go, jeśli go jeszcze nie widziało. Przywrócenie starszej wersji nie jest cofane, nieudany commit nie jest ponawiany, a zatrzymana aplikacja czeka na uruchomienie. Każde prywatne repozytorium zużywa około 180 zapytań na godzinę z 5000, na które pozwala GitHub, więc można śledzić około 25.
+
 ## Panel
 
 Panel działa pod tym samym adresem co API, z polityką dopuszczającą tylko własne skrypty, style i czcionki. Niczego nie wczytuje z innych serwerów. Ekran zakładania konta to osobny adres wypisywany przez `deply setup`, więc żadna publiczna trasa nie zdradza, czy serwer ma już właściciela.

@@ -42,7 +42,7 @@ pub async fn create(
             application_id,
             idempotency_key: idempotency_key(&headers)?,
             restores: None,
-            user_id: session.user_id,
+            user_id: Some(session.user_id),
             ip: address.ip(),
         })
         .await?;

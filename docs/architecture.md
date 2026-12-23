@@ -83,6 +83,8 @@ The owner connects GitHub from the panel. Deply sends GitHub a manifest of a pri
 
 For each build Deply asks whether the app can see the repository. If so, it creates a token limited to that repository and gives it to BuildKit; otherwise the repository is read as a public one. GitHub never has to reach the server, so this works with a panel on a loopback address.
 
+Deploying on push also needs no address: Deply asks for the newest commit of the branch every minute and deploys it if it has not seen it before. Restoring an earlier version is not undone, a failed commit is not retried, and a stopped application waits until it is started. Private repositories use about 180 requests an hour each out of the 5000 GitHub allows, so about 25 of them can be watched.
+
 ## Panel
 
 The panel is served from the same address as the API with a policy that allows only its own scripts, styles and fonts. It loads nothing from other servers. The setup screen is a separate address printed by `deply setup`, so no public route reveals whether the server already has an owner.

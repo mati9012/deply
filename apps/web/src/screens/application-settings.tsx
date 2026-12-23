@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { type Settings, put } from "../api";
+import { type Application, type Settings, put } from "../api";
 import { SettingsFields } from "../components/settings-fields";
 import { ErrorNotice } from "../components/ui";
 import { useMessages } from "../language";
@@ -39,7 +39,9 @@ export function ApplicationSettings() {
   };
 
   return (
-    <form className="form-main" onSubmit={submit}>
+    <>
+      <DeployOnPush application={application} />
+      <form className="form-main" onSubmit={submit}>
       <p className="muted">{messages.settings.description}</p>
       <SettingsFields
         settings={settings}
@@ -59,6 +61,33 @@ export function ApplicationSettings() {
           {messages.save}
         </button>
       </div>
-    </form>
+      </form>
+    </>
+  );
+}
+
+function DeployOnPush({ application }: { application: Application }) {
+  const { settings: texts } = useMessages();
+  const { reload } = useApplication();
+  const { isBusy, error, run } = useAction();
+  const { deploys_on_push, branch } = application;
+  const change = () =>
+    run(async () => {
+      await put(`/apps/${application.id}/deploy-on-push`, { is_enabled: !deploys_on_push });
+      reload();
+    });
+  return (
+    <section className="card domain" aria-label={texts.push.title}>
+      <div className="page-header">
+        <div>
+          <h2>{deploys_on_push ? texts.push.on : texts.push.off}</h2>
+          <p className="muted">{deploys_on_push ? texts.push.onHint(branch) : texts.push.offHint}</p>
+        </div>
+        <button type="button" className="button" disabled={isBusy} onClick={change}>
+          {deploys_on_push ? texts.push.disable : texts.push.enable}
+        </button>
+      </div>
+      {error && <ErrorNotice error={error} />}
+    </section>
   );
 }

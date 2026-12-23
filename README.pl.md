@@ -14,6 +14,7 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 - Konto właściciela zakładane jednorazowym kodem, sesje i audit log
 - Projekty i aplikacje
 - Wdrożenia z publicznych i prywatnych repozytoriów GitHub z Dockerfile, wybranych z listy albo wklejonych jako link
+- Wdrażanie nowych commitów w około minutę po pushu, włączane osobno dla każdej aplikacji
 - Kilka usług z pliku Docker Compose: główna dostaje adres, wybrane własne, a pozostałe są w prywatnej sieci
 - Buildy w jednorazowym kontenerze BuildKit bez uprawnień, z limitem CPU, pamięci i czasu
 - Przełączanie bez przerwy: wersja, która nie przejdzie health checku, nigdy nie dostaje ruchu
@@ -32,7 +33,7 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 
 ## Czego jeszcze nie ma
 
-Webhooki, usuwanie aplikacji i baz danych oraz automatyczne kopie poza serwerem.
+Usuwanie aplikacji i baz danych oraz automatyczne kopie poza serwerem.
 
 ## Instalacja
 

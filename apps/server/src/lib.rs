@@ -66,6 +66,7 @@ pub async fn serve(
         result = server => result.context("the HTTP server stopped"),
         () = engine.run() => Ok(()),
         () = engine.watch_domains() => Ok(()),
+        () = engine.watch_pushes(config.push_check_interval) => Ok(()),
         () = engine.run_databases() => Ok(()),
         () = engine.run_application_backups() => Ok(()),
         () = monitor.run() => Ok(()),

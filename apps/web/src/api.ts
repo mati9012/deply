@@ -56,6 +56,7 @@ export interface Application extends Settings {
   links: { service: string; hostname: string; url: string }[];
   domain: string | null;
   is_public: boolean;
+  deploys_on_push: boolean;
   database_id: string | null;
   database_name: string | null;
   live_deployment_id: string | null;
