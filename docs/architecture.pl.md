@@ -81,6 +81,8 @@ Przywracanie najpierw sprawdza cały plik i wczytuje go do nowej bazy obok obecn
 
 `/api/v1/apps/{id}/logs` to osobne połączenie z tymi samymi kontrolami. Wysyła ostatnie 500 linii aktywnego kontenera, potem nowe, a po wdrożeniu przechodzi na kolejną wersję. Deply nie zapisuje tych linii: Docker trzyma je do usunięcia kontenera.
 
+Limit CPU większy niż liczba rdzeni serwera jest do niej obniżany, więc Deply działa też na serwerze z jednym rdzeniem.
+
 Kontenery są mierzone co 10 sekund. Ostatnia godzina jest w pamięci i znika po restarcie Deply.
 
 ## Odtwarzanie

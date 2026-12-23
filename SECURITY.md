@@ -19,7 +19,7 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | Session theft | Random 256-bit tokens stored as SHA-256, `__Host-` cookies with `HttpOnly`, `Secure` and `SameSite=Strict`, 24-hour idle and 7-day total limits |
 | CSRF and DNS rebinding | `Origin`, `Sec-Fetch-Site` and `Host` checks on requests |
 | Server-side request forgery | Repositories are `owner/name` on github.com only. Redirects are never followed. |
-| Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, 2 CPUs, 1024 processes and 15 minutes |
+| Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, at most 2 CPUs, 1024 processes and 15 minutes |
 | Hostile image replacing another | Images run by content ID, and Deply's own images are pinned to digests |
 | Stolen database copy | Application secrets are encrypted with a key kept in a separate file with mode 600. The API never returns them. |
 | Access to databases | No published ports, a separate network per application, random 256-bit passwords, and a role without superuser rights. Connections are limited to one project. |

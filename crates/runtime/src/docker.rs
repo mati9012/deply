@@ -19,7 +19,7 @@ use bollard::{
         StatsOptionsBuilder, StopContainerOptionsBuilder,
     },
 };
-use deply_core::{ApplicationId, DeploymentId, Failure};
+use deply_core::{ApplicationId, DeploymentId, Failure, ResourceLimits};
 use futures_util::{StreamExt, TryStreamExt};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy};
@@ -37,6 +37,7 @@ const APPLICATION_LOG_TAIL: &str = "100";
 const FOLLOWED_LOG_TAIL: &str = "500";
 const BYTES_PER_MEGABYTE: i64 = 1024 * 1024;
 const NANO_CPUS_PER_MILLI: i64 = 1_000_000;
+const NANO_CPUS_PER_CORE: i64 = 1_000_000_000;
 const TEMPORARY_DIRECTORY_OPTIONS: &str = "rw,noexec,nosuid,nodev,mode=1777";
 const MAX_ERROR_BYTES: usize = 4096;
 const NOT_FOUND: u16 = 404;
@@ -53,6 +54,7 @@ pub struct DockerRuntime {
     docker: Docker,
     instance: String,
     allows_rootful_docker: bool,
+    server_nano_cpus: i64,
 }
 
 impl DockerRuntime {
@@ -64,11 +66,21 @@ impl DockerRuntime {
         )?
         .negotiate_version()
         .await?;
+        let server_nano_cpus = docker
+            .info()
+            .await?
+            .ncpu
+            .map_or(i64::MAX, |cores| cores.saturating_mul(NANO_CPUS_PER_CORE));
         Ok(Self {
             docker,
             instance: config.instance,
             allows_rootful_docker: config.allows_rootful_docker,
+            server_nano_cpus,
         })
+    }
+
+    fn nano_cpus(&self, limits: ResourceLimits) -> i64 {
+        (i64::from(limits.cpu_millis) * NANO_CPUS_PER_MILLI).min(self.server_nano_cpus)
     }
 
     fn application_network(&self, id: ApplicationId) -> String {
@@ -298,7 +310,7 @@ impl ContainerRuntime for DockerRuntime {
                 network_mode: Some(network),
                 memory: Some(memory),
                 memory_swap: Some(memory),
-                nano_cpus: Some(i64::from(container.limits.cpu_millis) * NANO_CPUS_PER_MILLI),
+                nano_cpus: Some(self.nano_cpus(container.limits)),
                 pids_limit: Some(PIDS_LIMIT),
                 cap_drop: Some(vec!["ALL".to_owned()]),
                 cap_add: Some(["CHOWN", "SETGID", "SETUID"].map(str::to_owned).to_vec()),
@@ -492,9 +504,7 @@ impl ContainerRuntime for DockerRuntime {
                 ),
                 memory,
                 memory_swap: memory,
-                nano_cpus: service
-                    .limits
-                    .map(|limits| i64::from(limits.cpu_millis) * NANO_CPUS_PER_MILLI),
+                nano_cpus: service.limits.map(|limits| self.nano_cpus(limits)),
                 pids_limit: Some(PIDS_LIMIT),
                 port_bindings: Some(port_bindings),
                 cap_drop: Some(vec!["ALL".to_owned()]),

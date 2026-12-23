@@ -180,3 +180,35 @@ async fn applications_stop_start_and_stay_stopped() -> Result<()> {
     assert_eq!(status["state"], "crashed");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cpu_limits_above_the_server_are_lowered_to_it() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let application = owner.publish_application(&website("v1")).await?;
+    let application_id = text(&application, "id")?;
+    let settings = json!({
+        "repository": "user/web",
+        "branch": "main",
+        "port": 3000,
+        "health_path": "/health",
+        "memory_mb": 128,
+        "cpu_millis": 64000
+    });
+    let path = format!("/api/v1/apps/{application_id}");
+    let updated = owner.call(Method::PUT, &path, Some(&settings)).await?;
+    assert_eq!(updated.status(), StatusCode::OK);
+
+    let deployment = owner.deploy_live(&application_id).await?;
+    let container = format!("{}-app-{}", stack.instance, text(&deployment, "id")?);
+    let cores: i64 = docker(&["info", "--format", "{{.NCPU}}"])?.parse()?;
+    let limit: i64 = docker(&[
+        "inspect",
+        "--format",
+        "{{.HostConfig.NanoCpus}}",
+        &container,
+    ])?
+    .parse()?;
+    assert_eq!(limit, cores.min(64) * 1_000_000_000);
+    Ok(())
+}
