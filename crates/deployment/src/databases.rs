@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use crate::{
-    ControlError, DeploymentEngine, EnvironmentError, Event, POLL_INTERVAL,
+    ControlError, DeletionError, DeploymentEngine, EnvironmentError, Event, POLL_INTERVAL,
     backups::{BackupError, FAILURE_DELAY},
 };
 
@@ -68,6 +68,21 @@ impl DeploymentEngine {
             sealed_password: &sealed_password,
         };
         Ok(self.database.create_database(database, user_id, ip).await?)
+    }
+
+    pub async fn delete_database(
+        &self,
+        id: DatabaseId,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), DeletionError> {
+        let _access = self.database_access.lock().await;
+        let lock = self.database.lock_unused_database(id).await?;
+        self.runtime.delete_service(&database_service(id)).await?;
+        self.delete_backup_files(id.0).await?;
+        lock.delete(user_id, ip).await?;
+        self.database_changed(id);
+        Ok(())
     }
 
     pub async fn database_state(
@@ -244,6 +259,8 @@ impl DeploymentEngine {
     }
 
     async fn start_database(&self, id: DatabaseId) -> Result<(), BackupError> {
+        let _access = self.database_access.lock().await;
+        let password = self.database_password(id).await?;
         let service = database_service(id);
         self.runtime
             .ensure_service(&ServiceContainer {
@@ -258,7 +275,6 @@ impl DeploymentEngine {
             })
             .await?;
         self.wait_until_ready(&service).await?;
-        let password = self.database_password(id).await?;
         self.administer(id, &access_rules(&password)).await?;
         self.administer(id, TIDY).await?;
         for application_id in self.database.list_connected_applications(id).await? {

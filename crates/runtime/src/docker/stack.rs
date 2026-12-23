@@ -645,7 +645,7 @@ impl DockerRuntime {
         self.remove(&main).await?;
         self.remove_all(&self.deployment_containers(id).await?)
             .await?;
-        self.remove_stack_network(&self.stack_network(id)).await
+        self.remove_network(&self.stack_network(id)).await
     }
 
     pub(super) async fn remove_created_by(&self, id: DeploymentId) -> Result<(), RuntimeError> {
@@ -677,6 +677,37 @@ impl DockerRuntime {
         self.remove_all(&containers).await
     }
 
+    pub(super) async fn remove_everything_of(
+        &self,
+        id: ApplicationId,
+        live: Option<DeploymentId>,
+    ) -> Result<(), RuntimeError> {
+        if let Some(live) = live {
+            self.remove_deployment(live).await?;
+        }
+        let network = self.application_network(id);
+        let volumes = self.application_volumes(id).await?;
+        let mut containers = self
+            .list_names(&[
+                ("network", vec![network.clone()]),
+                ("label", vec![format!("{ROLE_LABEL}={APPLICATION_ROLE}")]),
+            ])
+            .await?;
+        let owned = vec![format!("{APPLICATION_LABEL}={id}")];
+        containers.extend(self.list_names(&[("label", owned)]).await?);
+        if !volumes.is_empty() {
+            containers.extend(self.list_names(&[("volume", volumes.clone())]).await?);
+        }
+        containers.sort();
+        containers.dedup();
+        self.remove_all(&containers).await?;
+        for volume in &volumes {
+            self.remove_volume(volume).await?;
+        }
+        self.remove_network(&self.data_network(id)).await?;
+        self.remove_network(&network).await
+    }
+
     async fn remove_all(&self, containers: &[String]) -> Result<(), RuntimeError> {
         try_join_all(containers.iter().map(|name| async move {
             self.stop(name, DATA_STOP_TIMEOUT_SECONDS).await?;
@@ -701,13 +732,13 @@ impl DockerRuntime {
         let live: Vec<String> = live.iter().map(|id| self.stack_network(*id)).collect();
         for network in self.docker.list_networks(Some(options)).await? {
             if let Some(name) = network.name.filter(|name| !live.contains(name)) {
-                self.remove_stack_network(&name).await?;
+                self.remove_network(&name).await?;
             }
         }
         Ok(())
     }
 
-    async fn remove_stack_network(&self, network: &str) -> Result<(), RuntimeError> {
+    pub(super) async fn remove_network(&self, network: &str) -> Result<(), RuntimeError> {
         if optional(self.docker.inspect_network(network, None).await)?.is_none() {
             return Ok(());
         }

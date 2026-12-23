@@ -80,5 +80,22 @@ test("the owner manages databases", async ({ page }) => {
     await expect(heading("Utwórz bazę danych")).toBeVisible();
   });
 
+  await test.step("deletes a database that no application uses", async () => {
+    await page.goto("/databases");
+    await page.getByRole("link", { name: "audit-db" }).click();
+    await button("Usuń").click();
+    await page.getByLabel("Wpisz audit-db, aby potwierdzić").fill("audit-db");
+    await button("Usuń na zawsze").click();
+    await expect(page.getByRole("alert")).toContainText("Najpierw rozłącz");
+    await button("Anuluj").click();
+    await button("Rozłącz web").click();
+    await expect(button("Połącz web")).toBeVisible();
+    await button("Usuń").click();
+    await page.getByLabel("Wpisz audit-db, aby potwierdzić").fill("audit-db");
+    await button("Usuń na zawsze").click();
+    await expect(heading("Bazy danych")).toBeVisible();
+    await expect(page.getByRole("link", { name: "audit-db" })).toBeHidden();
+  });
+
   expect(problems).toEqual([]);
 });

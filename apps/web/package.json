@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "lint": "oxlint --deny-warnings src e2e",
-    "e2e": "playwright test"
+    "lint": "oxlint --deny-warnings src e2e screenshots",
+    "e2e": "playwright test",
+    "screenshots": "npm run build && playwright test --config playwright.screenshots.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "5.3.1",

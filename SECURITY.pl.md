@@ -15,7 +15,7 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | Zagrożenie | Zabezpieczenie |
 | --- | --- |
 | Przejęcie świeżego serwera | Rejestracja wymaga 60-bitowego kodu utworzonego na serwerze. Kod działa raz, przez 10 minut i 5 prób. API słucha tylko na adresie loopback. |
-| Kradzież i zgadywanie haseł | Argon2id, 10 prób na minutę z adresu, ta sama praca dla nieznanych adresów e-mail |
+| Kradzież i zgadywanie haseł | Argon2id, 10 prób na minutę z adresu, ta sama praca dla nieznanych adresów e-mail. Zmiana hasła wymaga obecnego hasła, a przy logowaniu dwuskładnikowym także kodu, i kończy wszystkie inne sesje. `deply reset-password` działa tylko na serwerze |
 | Logowanie skradzionym hasłem | Opcjonalne logowanie dwuskładnikowe z kodami z aplikacji uwierzytelniającej. Kod działa raz, całe konto ma 10 prób na 15 minut, a włączenie kończy pozostałe sesje |
 | Kradzież sesji | Losowe 256-bitowe tokeny zapisane jako SHA-256, ciasteczka `__Host-` z `HttpOnly`, `Secure` i `SameSite=Strict`, limit 24 godzin bezczynności i 7 dni łącznie |
 | CSRF i DNS rebinding | Sprawdzanie nagłówków `Origin`, `Sec-Fetch-Site` i `Host` |
@@ -29,6 +29,7 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | Skradziona kopia bazy | Sekrety aplikacji są zaszyfrowane kluczem z osobnego pliku z prawami 600. API nigdy ich nie zwraca. |
 | Dostęp do baz | Brak opublikowanych portów, osobna sieć na aplikację, losowe 256-bitowe hasła i rola bez praw superużytkownika. Połączenia tylko w obrębie projektu. |
 | Skradziona lub zmieniona kopia zapasowa | Kopie są szyfrowane i uwierzytelniane tym samym kluczem, w plikach z prawami 600. Zmieniony plik jest odrzucany, zanim Deply ruszy dane. |
+| Usunięcie przez pomyłkę | Panel wymaga wpisania nazwy aplikacji lub bazy. Bazy nie da się usunąć, gdy używa jej aplikacja albo trwa kopia. Każde usunięcie trafia do audit logu |
 | Nadużycie domen | Certyfikat jest zamawiany dopiero, gdy DNS wskazuje na ten serwer. Nieznane nazwy dostają 404, a trasy lokalne nie są dostępne publicznie. |
 | Przejęta aplikacja | Osobna sieć na aplikację, brak wystawionych portów, tylko uprawnienia `CHOWN`, `SETGID` i `SETUID`, `no-new-privileges` oraz limity pamięci, CPU i procesów |
 | Przejęcie ruchu | API administracyjne Caddy słucha tylko wewnątrz kontenera Caddy |
@@ -50,7 +51,8 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Obrazy mogą pochodzić z dowolnego rejestru, więc plik Compose może skłonić Dockera do łączenia się z adresami w Twojej sieci.
 - Dockerfile każdej aplikacji może zacząć się od dowolnego prywatnego obrazu, który da się odczytać zapisanymi danymi logowania.
 - Wartości z `configs` i `secrets` są zapisywane w kontenerze i zostają w nim do jego usunięcia.
-- Kopie wolumenów z pliku Compose powstają tylko na żądanie. Wolumeny nie mają limitu rozmiaru i zostają na serwerze po usunięciu usługi.
+- Kopie wolumenów z pliku Compose powstają tylko na żądanie. Wolumeny nie mają limitu rozmiaru i zostają na serwerze po usunięciu usługi z pliku. Znikają razem z usuniętą aplikacją.
+- Usunięcie aplikacji lub bazy kasuje z serwera także jej kopie. Tego nie da się cofnąć. Zostają wolumeny współdzielone i foldery serwera, których używał plik Compose.
 - Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.
 - Build nie ma własnego limitu miejsca. Buildy i pobieranie obrazów zatrzymują się, gdy na serwerze zostaje mniej niż 2 GB wolnego miejsca.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.

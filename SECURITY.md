@@ -15,7 +15,7 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | Threat | Safeguard |
 | --- | --- |
 | Taking over a fresh server | Registration needs a 60-bit code created on the server. It works once, for 10 minutes and 5 attempts. The API listens only on a loopback address. |
-| Password theft and guessing | Argon2id, 10 attempts per minute per address, the same work for unknown emails |
+| Password theft and guessing | Argon2id, 10 attempts per minute per address, the same work for unknown emails. Changing the password needs the current one and, with two-factor login, a code. It ends every other session. `deply reset-password` works only on the server |
 | Login with a stolen password | Optional two-factor login with codes from an authenticator app. A code works once, the whole account allows 10 tries in 15 minutes, and turning it on ends the other sessions |
 | Session theft | Random 256-bit tokens stored as SHA-256, `__Host-` cookies with `HttpOnly`, `Secure` and `SameSite=Strict`, 24-hour idle and 7-day total limits |
 | CSRF and DNS rebinding | `Origin`, `Sec-Fetch-Site` and `Host` checks on requests |
@@ -29,6 +29,7 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | Stolen database copy | Application secrets are encrypted with a key kept in a separate file with mode 600. The API never returns them. |
 | Access to databases | No published ports, a separate network per application, random 256-bit passwords, and a role without superuser rights. Connections are limited to one project. |
 | Stolen or changed backup | Backups are encrypted and authenticated with the same key, in files with mode 600. A changed file is rejected before any data is touched. |
+| Deleting by mistake | The panel asks for the name of the application or database. A database cannot be deleted while an application uses it or a backup is running. Every deletion is in the audit log |
 | Domain abuse | A certificate is requested only after DNS points to this server. Unknown host names get 404, and local routes are not served publicly. |
 | Compromised application | A private network per application, no published ports, all capabilities dropped except `CHOWN`, `SETGID` and `SETUID`, `no-new-privileges`, and memory, CPU and process limits |
 | Traffic hijacking | The Caddy admin API listens only inside the Caddy container |
@@ -50,7 +51,8 @@ The end-to-end tests check most of these by trying to break them.
 - Images may come from any registry, so a Compose file can make Docker call addresses in your network.
 - A Dockerfile of any application can start from every private image that the saved registry logins can read.
 - Values of `configs` and `secrets` are written into the container and stay there until it is removed.
-- Volumes of a Compose file are backed up only on demand, have no size limit and stay on the server after the service is removed.
+- Volumes of a Compose file are backed up only on demand, have no size limit and stay on the server after the service is removed from the file. Deleting the application removes them.
+- Deleting an application or a database also deletes its backups from the server. It cannot be undone. Shared volumes and folders of the server that a Compose file used stay.
 - A Dockerfile can read the token of its own repository during the build. The token reads only that repository. After a cancelled build it is not revoked and expires within an hour.
 - A build has no quota of its own. Builds and downloads of images stop when the server has less than 2 GB of free disk space.
 - The attempt limit is kept in memory and counts by network address. Behind a reverse proxy, all clients would share one address.

@@ -1,8 +1,13 @@
-use bollard::models::{ContainerCreateBody, HostConfig, Mount, MountType};
+use std::collections::HashMap;
+
+use bollard::{
+    models::{ContainerCreateBody, HostConfig, Mount, MountType},
+    query_parameters::{ListVolumesOptionsBuilder, RemoveVolumeOptions},
+};
 use deply_core::ApplicationId;
 use tokio::io::{AsyncRead, AsyncWrite, empty, sink};
 
-use super::{DockerRuntime, build::BUILDKIT_IMAGE};
+use super::{DockerRuntime, build::BUILDKIT_IMAGE, optional};
 use crate::{ContainerRuntime, NAMED_VOLUMES, RuntimeError};
 
 const HELPER: &str = "volumes";
@@ -21,6 +26,32 @@ impl DockerRuntime {
         volume
             .strip_prefix(NAMED_VOLUMES)
             .map_or_else(|| self.files_volume(id), |name| self.volume_name(id, name))
+    }
+
+    pub(super) async fn application_volumes(
+        &self,
+        id: ApplicationId,
+    ) -> Result<Vec<String>, RuntimeError> {
+        let files = self.files_volume(id);
+        let named = self.volume_name(id, "");
+        let filters = HashMap::from([("name", vec![id.to_string()])]);
+        let options = ListVolumesOptionsBuilder::new().filters(&filters).build();
+        let volumes = self.docker.list_volumes(Some(options)).await?.volumes;
+        Ok(volumes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|volume| volume.name)
+            .filter(|name| *name == files || name.starts_with(&named))
+            .collect())
+    }
+
+    pub(super) async fn remove_volume(&self, name: &str) -> Result<(), RuntimeError> {
+        optional(
+            self.docker
+                .remove_volume(name, None::<RemoveVolumeOptions>)
+                .await,
+        )?;
+        Ok(())
     }
 
     async fn volume_users(

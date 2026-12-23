@@ -152,13 +152,14 @@ pub fn router(state: ApiState) -> Router {
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .layer(from_fn_with_state(state.clone(), guard::limit_attempts));
-    let two_factor = Router::new()
+    let account = Router::new()
         .route("/auth/two-factor", post(two_factor::enroll))
         .route("/auth/two-factor/confirm", post(two_factor::confirm))
         .route("/auth/two-factor/disable", post(two_factor::disable))
+        .route("/auth/password", put(auth::change_password))
         .route_layer(from_fn_with_state(state.clone(), guard::limit_attempts));
     let protected = Router::new()
-        .merge(two_factor)
+        .merge(account)
         .route("/auth/logout", post(auth::logout))
         .route("/auth/session", get(auth::session))
         .route("/projects", get(projects::list).post(projects::create))
@@ -169,7 +170,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/apps", get(applications::summarize))
         .route(
             "/apps/{id}",
-            get(applications::find).put(applications::update),
+            get(applications::find)
+                .put(applications::update)
+                .delete(applications::remove),
         )
         .route("/apps/{id}/visibility", put(applications::set_visibility))
         .route(
@@ -199,7 +202,10 @@ pub fn router(state: ApiState) -> Router {
         .route("/domains/{id}/check", post(domains::check))
         .route("/projects/{id}/databases", post(databases::create))
         .route("/databases", get(databases::list))
-        .route("/databases/{id}", get(databases::find))
+        .route(
+            "/databases/{id}",
+            get(databases::find).delete(databases::remove),
+        )
         .route(
             "/databases/{id}/apps/{application_id}",
             put(databases::connect).delete(databases::disconnect),

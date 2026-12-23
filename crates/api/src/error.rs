@@ -7,7 +7,9 @@ use axum::{
 use deply_auth::PasswordHashingFailed;
 use deply_core::InvalidValue;
 use deply_database::DatabaseError;
-use deply_deployment::{ControlError, EnvironmentError, GitHubAppError, GitHubConnectionError};
+use deply_deployment::{
+    ControlError, DeletionError, EnvironmentError, GitHubAppError, GitHubConnectionError,
+};
 use deply_monitoring::MonitoringError;
 use deply_secrets::SealingFailed;
 use serde_json::json;
@@ -40,6 +42,7 @@ pub enum ApiError {
     ManagedVariable,
     DatabaseUrlTaken,
     DatabaseBusy,
+    DatabaseConnected,
     GitHubConnected,
     GitHubRegistrationExpired,
     GitHubRefused,
@@ -173,7 +176,12 @@ impl ApiError {
             Self::DatabaseBusy => (
                 StatusCode::CONFLICT,
                 "database_busy",
-                "The database is being prepared or restored. Try again shortly.",
+                "The database is being prepared, backed up or restored. Try again shortly.",
+            ),
+            Self::DatabaseConnected => (
+                StatusCode::CONFLICT,
+                "database_connected",
+                "Disconnect every application from this database first.",
             ),
             Self::GitHubConnected => (
                 StatusCode::CONFLICT,
@@ -242,6 +250,7 @@ impl From<DatabaseError> for ApiError {
             DatabaseError::ManagedVariable => Self::ManagedVariable,
             DatabaseError::VariableTaken => Self::DatabaseUrlTaken,
             DatabaseError::DatabaseBusy => Self::DatabaseBusy,
+            DatabaseError::DatabaseConnected => Self::DatabaseConnected,
             DatabaseError::TwoFactorMissing => Self::TwoFactorMissing,
             DatabaseError::PanelPublic => Self::PanelPublic,
             DatabaseError::StaleDeployment => Self::ActionUnavailable,
@@ -264,6 +273,18 @@ impl From<ControlError> for ApiError {
                 Self::Internal
             }
             ControlError::NotStarted(failure) => Self::NotStarted(failure.message),
+        }
+    }
+}
+
+impl From<DeletionError> for ApiError {
+    fn from(error: DeletionError) -> Self {
+        match error {
+            DeletionError::Control(error) => error.into(),
+            DeletionError::File(error) => {
+                tracing::error!(?error, "backup files were not removed");
+                Self::Internal
+            }
         }
     }
 }

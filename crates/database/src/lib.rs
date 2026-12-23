@@ -27,7 +27,7 @@ use sqlx::{
 
 pub use audit::{AuditEntry, AuditResult};
 pub use control::ApplicationLock;
-pub use databases::NewDatabase;
+pub use databases::{DatabaseLock, NewDatabase};
 pub use deployments::{NewDeployment, RequestedDeployment};
 pub use environment::StoredValue;
 pub use error::DatabaseError;

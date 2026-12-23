@@ -141,7 +141,7 @@ pub async fn require_second_factor(
     Err(ApiError::InvalidSecondFactor)
 }
 
-async fn require_password(
+pub async fn require_password(
     state: &ApiState,
     session: &SessionRecord,
     password: String,
@@ -156,7 +156,7 @@ async fn require_password(
     if let Some(login) = login.filter(|_| is_valid) {
         return Ok(login);
     }
-    record_rejection(state, "two_factor.change", ip).await?;
+    record_rejection(state, "auth.password", ip).await?;
     Err(ApiError::WrongPassword)
 }
 

@@ -70,6 +70,22 @@ export const en = {
     codeHint: "6 digits, a new code every 30 seconds",
     confirm: "Confirm",
     disable: "Turn off",
+    changePassword: "Change password",
+    changePasswordHint: "Every other browser is signed out.",
+    currentPassword: "Current password",
+    newPassword: "New password",
+    passwordChanged: "The password is changed.",
+  },
+  deletion: {
+    title: (name: string) => `Delete ${name}`,
+    open: "Delete",
+    question: (name: string) => `Delete ${name} for good?`,
+    typeName: (name: string) => `Type ${name} to confirm`,
+    confirm: "Delete for good",
+    application:
+      "Removes its containers, volumes, backups, domains and history from this server. This cannot be undone, so download a backup first if you may need the data.",
+    database:
+      "Removes the data and every backup from this server. This cannot be undone, so download a backup first if you may need the data. Disconnect its applications before.",
   },
   overview: {
     allRunning: "Everything is running",
@@ -652,7 +668,8 @@ export const en = {
     managed_variable:
       "This secret comes from a connected database. Disconnect the database to remove it.",
     database_url_taken: "This application already has DATABASE_URL. Remove it first.",
-    database_busy: "The database is being prepared or restored. Try again shortly.",
+    database_busy: "The database is being prepared, backed up or restored. Try again shortly.",
+    database_connected: "Disconnect every application from this database first.",
     github_connected: "This server is already connected to GitHub. Disconnect it first.",
     github_registration_expired:
       "This connection was not started here or has expired. Connect again.",

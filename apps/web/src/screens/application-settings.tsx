@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { type Application, type Settings, put } from "../api";
+import { Deletion } from "../components/deletion";
 import { SettingsFields } from "../components/settings-fields";
 import { ErrorNotice } from "../components/ui";
 import { useMessages } from "../language";
@@ -62,6 +63,12 @@ export function ApplicationSettings() {
         </button>
       </div>
       </form>
+      <Deletion
+        path={`/apps/${application.id}`}
+        name={application.name}
+        explanation={messages.deletion.application}
+        returnTo="/applications"
+      />
     </>
   );
 }

@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
-use deply_core::{ApplicationId, UserId};
-use sqlx::{Postgres, Transaction};
+use deply_core::{ApplicationId, ProjectId, UserId};
+use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::{
     AuditEntry, AuditResult, Database, DatabaseError, application_backups::require_no_data_task,
@@ -53,6 +53,28 @@ impl ApplicationLock {
         Ok(())
     }
 
+    pub async fn delete(mut self, user_id: UserId, ip: IpAddr) -> Result<(), DatabaseError> {
+        let id = self.application_id;
+        for statement in [
+            "UPDATE applications SET live_deployment_id = NULL WHERE id = $1",
+            "DELETE FROM deployments WHERE application_id = $1",
+            "DELETE FROM application_restores WHERE application_id = $1",
+            "DELETE FROM application_backups WHERE application_id = $1",
+        ] {
+            sqlx::query(statement)
+                .bind(id)
+                .execute(&mut *self.transaction)
+                .await?;
+        }
+        let project_id =
+            sqlx::query_scalar("DELETE FROM applications WHERE id = $1 RETURNING project_id")
+                .bind(id)
+                .fetch_one(&mut *self.transaction)
+                .await?;
+        delete_empty_project(&mut self.transaction, project_id).await?;
+        self.commit("application.delete", user_id, ip).await
+    }
+
     pub async fn commit(
         mut self,
         action: &'static str,
@@ -73,4 +95,23 @@ impl ApplicationLock {
         self.transaction.commit().await?;
         Ok(())
     }
+}
+
+pub async fn delete_empty_project(
+    connection: &mut PgConnection,
+    id: ProjectId,
+) -> Result<(), DatabaseError> {
+    sqlx::query("SELECT id FROM projects WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(
+        "DELETE FROM projects WHERE id = $1
+             AND NOT EXISTS (SELECT FROM applications WHERE project_id = $1)
+             AND NOT EXISTS (SELECT FROM databases WHERE project_id = $1)",
+    )
+    .bind(id)
+    .execute(connection)
+    .await?;
+    Ok(())
 }

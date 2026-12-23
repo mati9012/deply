@@ -28,7 +28,7 @@ use tokio::time::{Instant, sleep};
 
 use log::DeploymentLog;
 
-pub use control::{ApplicationAction, ControlError};
+pub use control::{ApplicationAction, ControlError, DeletionError};
 pub use databases::DatabaseState;
 pub use deply_git::GitHubAppError;
 pub use domains::Resolver;
@@ -62,6 +62,9 @@ pub struct DeploymentEngine {
     backup_directory: PathBuf,
     candidate: Mutex<Option<Candidate>>,
     data_access: Mutex<()>,
+    database_access: Mutex<()>,
+    version_change: Mutex<()>,
+    images_released: Notify,
     domains_changed: Notify,
 }
 
@@ -87,6 +90,9 @@ impl DeploymentEngine {
             backup_directory: vault.backup_directory,
             candidate: Mutex::new(None),
             data_access: Mutex::new(()),
+            database_access: Mutex::new(()),
+            version_change: Mutex::new(()),
+            images_released: Notify::new(),
             domains_changed: Notify::new(),
         }
     }
@@ -124,7 +130,10 @@ impl DeploymentEngine {
         loop {
             match self.database.claim_job().await {
                 Ok(Some(job)) => self.process(job).await,
-                Ok(None) => sleep(POLL_INTERVAL).await,
+                Ok(None) => tokio::select! {
+                    () = sleep(POLL_INTERVAL) => {}
+                    () = self.images_released.notified() => self.remove_old_images().await,
+                },
                 Err(error) => {
                     tracing::error!(?error, "could not read the job queue");
                     sleep(POLL_INTERVAL).await;
@@ -362,6 +371,7 @@ impl DeploymentEngine {
         self.advance(&application, id, HealthChecking, SwitchingTraffic)
             .await?;
         self.runtime.keep_application_running(id).await?;
+        let _change = self.version_change.lock().await;
         self.switch_traffic(&application, &candidate).await?;
         self.changed(&application, id);
         log.write("Traffic switched to the new version.").await;
