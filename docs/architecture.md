@@ -159,6 +159,7 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Metrics | Last hour in memory | No constant writes to the database |
 | Secret key | A separate file readable only by Deply | A stolen database copy is useless without it |
 | Ports 80 and 443 | `ip_unprivileged_port_start=80` set by the setup script | Works with rootless Docker without firewall rules |
+| Installation | One script that downloads a release and verifies its Sigstore signature against the release workflow of this repository | A replaced file is refused even if the release page is taken over |
 | Database backups | On the server, encrypted with the secret key | No other service needed. They do not protect against losing the server; copies outside it come later |
 | Restoring a backup | The current state is always backed up first | A wrong choice can be undone |
 | License | AGPL-3.0-only | Hosted modifications stay open |
