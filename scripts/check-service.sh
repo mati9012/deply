@@ -18,7 +18,7 @@ wait_until_ready() {
     local previous="$1"
     for _ in $(seq 90); do
         if [[ $(process) != "$previous" ]] \
-            && curl --silent --fail --output /dev/null http://127.0.0.1:18080/health; then
+            && curl --silent --fail --output /dev/null http://localhost:18080/health; then
             return
         fi
         sleep 1
