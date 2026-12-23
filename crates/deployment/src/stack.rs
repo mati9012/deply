@@ -218,8 +218,12 @@ impl DeploymentEngine {
                 dockerfile: "Dockerfile".to_owned(),
                 ..Default::default()
             };
+            let logins = self.registry_logins().await?;
             return Ok(BuiltVersion {
-                image_id: self.runtime.build(source, &build, "latest").await?,
+                image_id: self
+                    .runtime
+                    .build(source, &build, "latest", &logins)
+                    .await?,
                 compose: None,
             });
         }
@@ -320,6 +324,7 @@ impl DeploymentEngine {
         source: &BuildSource,
         log: &DeploymentLog,
     ) -> Result<BTreeMap<String, String>, Failure> {
+        let logins = self.registry_logins().await?;
         let mut images = BTreeMap::new();
         let mut prepared: Vec<(&ImageSource, String)> = Vec::new();
         for service in &stack.services {
@@ -333,13 +338,13 @@ impl DeploymentEngine {
                 (None, ImageSource::Build(build)) => {
                     log.write(&format!("Building {name}.")).await;
                     self.runtime
-                        .build(source, build, &name.to_lowercase())
+                        .build(source, build, &name.to_lowercase(), &logins)
                         .await?
                 }
                 (None, ImageSource::Pull(reference)) => {
                     log.write(&format!("Downloading the image of {name}."))
                         .await;
-                    self.runtime.pull_image(reference).await?
+                    self.runtime.pull_image(reference, &logins).await?
                 }
             };
             for path in self.runtime.declared_volumes(&image_id).await? {

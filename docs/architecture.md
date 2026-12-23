@@ -85,6 +85,10 @@ For each build Deply asks whether the app can see the repository. If so, it crea
 
 Deploying on push also needs no address: Deply asks for the newest commit of the branch every minute and deploys it if it has not seen it before. Restoring an earlier version is not undone, a failed commit is not retried, and a stopped application waits until it is started. Private repositories use about 180 requests an hour each out of the 5000 GitHub allows, so about 25 of them can be watched.
 
+## Private images
+
+The owner saves a login for each registry on the registries screen. The password is encrypted with the key of the server and tied to the address of the registry, and the API never returns it. Docker gets a login only when an image comes from exactly that address. Builds get all of them through `DOCKER_AUTH_CONFIG`, so that a Dockerfile can start `FROM` a private image; BuildKit does not pass them to `RUN` steps. Logins that expire after a few hours, such as those of Amazon ECR, have to be saved again.
+
 ## Panel
 
 The panel is served from the same address as the API with a policy that allows only its own scripts, styles and fonts. It loads nothing from other servers. The setup screen is a separate address printed by `deply setup`, so no public route reveals whether the server already has an owner.

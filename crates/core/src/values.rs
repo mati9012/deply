@@ -95,6 +95,11 @@ validated_text!(
     "This is not a GitHub registration code."
 );
 validated_text!(
+    RegistryHost,
+    is_registry_host,
+    "Use only the address of the registry, such as ghcr.io or docker.io."
+);
+validated_text!(
     ComposePath,
     is_compose_path,
     "Use a path of a .yml or .yaml file in the repository."
@@ -178,14 +183,6 @@ fn is_health_path(value: &str) -> bool {
 }
 
 fn is_domain_name(value: &str) -> bool {
-    let is_label = |label: &str| {
-        (1..=63).contains(&label.len())
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-    };
     let Some((_, suffix)) = value.rsplit_once('.') else {
         return false;
     };
@@ -193,6 +190,26 @@ fn is_domain_name(value: &str) -> bool {
         && value.split('.').all(is_label)
         && suffix.starts_with(|first: char| first.is_ascii_lowercase())
         && !matches!(suffix, "localhost" | "local" | "internal")
+}
+
+fn is_registry_host(value: &str) -> bool {
+    let (name, port) = value
+        .split_once(':')
+        .map_or((value, None), |(name, port)| (name, Some(port)));
+    value.len() <= 253
+        && name.split('.').all(is_label)
+        && port.is_none_or(|port| port.parse::<NonZeroU16>().is_ok())
+        && (value.contains(['.', ':']) || value == "localhost")
+        && value != "index.docker.io"
+}
+
+fn is_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !label.starts_with('-')
+        && !label.ends_with('-')
 }
 
 fn is_variable_name(value: &str) -> bool {

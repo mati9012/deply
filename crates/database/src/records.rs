@@ -1,8 +1,8 @@
 use deply_core::{
     ApplicationId, ApplicationSource, BackupId, BranchName, CommitSha, ComposePath, DatabaseId,
-    DeploymentId, DeploymentStatus, DomainId, DomainName, HealthPath, ProjectId, RepositoryName,
-    ResourceLimits, ServerDomain, ServiceAddresses, ServiceName, Slug, UserId, VariableName,
-    Version,
+    DeploymentId, DeploymentStatus, DomainId, DomainName, HealthPath, ProjectId, RegistryHost,
+    RegistryId, RepositoryName, ResourceLimits, ServerDomain, ServiceAddresses, ServiceName, Slug,
+    UserId, VariableName, Version,
 };
 use std::collections::HashMap;
 
@@ -260,4 +260,13 @@ pub struct GitHubConnection {
     pub slug: String,
     pub owner: String,
     pub sealed_private_key: Vec<u8>,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct RegistryRecord {
+    pub id: RegistryId,
+    pub host: RegistryHost,
+    pub username: String,
+    #[serde(skip)]
+    pub sealed_password: Vec<u8>,
 }

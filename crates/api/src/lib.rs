@@ -13,6 +13,7 @@ mod github;
 mod guard;
 mod panel;
 mod projects;
+mod registries;
 mod two_factor;
 
 use std::{sync::Arc, time::Duration};
@@ -240,6 +241,8 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/github/registration", post(github::register))
         .route("/github/repositories", get(github::repositories))
+        .route("/registries", get(registries::list).put(registries::save))
+        .route("/registries/{id}", delete(registries::remove))
         .route("/server", get(server))
         .route("/ws", get(events::connect))
         .route_layer(from_fn_with_state(state.clone(), guard::require_session));

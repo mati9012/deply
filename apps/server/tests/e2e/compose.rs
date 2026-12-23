@@ -84,7 +84,7 @@ fn publish(stack: &Stack, dockerfile: &str, compose: &str) -> Result<()> {
     Ok(())
 }
 
-async fn create(owner: &Owner<'_>, settings: &Value) -> Result<Value> {
+pub async fn create(owner: &Owner<'_>, settings: &Value) -> Result<Value> {
     let project = owner
         .create("/api/v1/projects", &json!({ "name": "shop" }))
         .await?;

@@ -1,6 +1,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use bollard::{
+    auth::DockerCredentials,
     models::{
         ContainerCreateBody, ContainerInspectResponse, DeviceMapping, EndpointSettings,
         HealthConfig, HealthStatusEnum, HostConfig, HostConfigCgroupnsModeEnum, Mount,
@@ -118,7 +119,11 @@ impl DockerRuntime {
         .await
     }
 
-    pub(super) async fn pull(&self, reference: &str) -> Result<String, Failure> {
+    pub(super) async fn pull(
+        &self,
+        reference: &str,
+        credentials: Option<DockerCredentials>,
+    ) -> Result<String, Failure> {
         let is_pinned = reference.contains('@');
         if !is_pinned || self.find_image(reference).await?.is_none() {
             let options = CreateImageOptionsBuilder::new()
@@ -128,7 +133,7 @@ impl DockerRuntime {
                 let pulled = timeout(
                     PULL_TIMEOUT,
                     self.docker
-                        .create_image(Some(options), None, None)
+                        .create_image(Some(options), None, credentials)
                         .try_for_each(|_| async { Ok(()) }),
                 )
                 .await;
@@ -876,6 +881,6 @@ fn health_config(check: &HealthCheck) -> HealthConfig {
 fn image_unavailable() -> Failure {
     Failure::permanent(
         "image_unavailable",
-        "An image from the Compose file could not be downloaded. Check its name and tag. Private images are not supported.",
+        "An image from the Compose file could not be downloaded. Check its name and tag. A private image needs a login in Registries.",
     )
 }

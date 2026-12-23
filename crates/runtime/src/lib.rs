@@ -1,5 +1,6 @@
 mod docker;
 mod lines;
+mod registries;
 mod secrets;
 
 use std::{
@@ -21,6 +22,7 @@ use tokio::{
 };
 
 pub use docker::DockerRuntime;
+pub use registries::RegistryLogin;
 
 const DATABASE_SERVICE: &str = "db-";
 const NETWORK_NAME_DIGITS: usize = 32;
@@ -212,6 +214,7 @@ pub trait ContainerRuntime: Send + Sync {
         source: &BuildSource,
         build: &Build,
         tag: &str,
+        logins: &[RegistryLogin],
     ) -> Result<String, Failure>;
     async fn read_first_file(
         &self,
@@ -224,7 +227,11 @@ pub trait ContainerRuntime: Send + Sync {
         application_id: ApplicationId,
         paths: &[String],
     ) -> Result<Vec<PlacedFile>, Failure>;
-    async fn pull_image(&self, reference: &str) -> Result<String, Failure>;
+    async fn pull_image(
+        &self,
+        reference: &str,
+        logins: &[RegistryLogin],
+    ) -> Result<String, Failure>;
     async fn declared_volumes(&self, image_id: &str) -> Result<Vec<String>, RuntimeError>;
     async fn release_volumes(
         &self,

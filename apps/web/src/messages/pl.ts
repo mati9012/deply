@@ -20,7 +20,9 @@ export const pl: Messages = {
   mainNavigation: "Główna",
   notFoundTitle: "Ta strona nie istnieje",
   backToOverview: "Wróć do przeglądu",
-  nav: { overview: "Przegląd", applications: "Aplikacje", deployments: "Wdrożenia", databases: "Bazy danych", domains: "Domeny" },
+  nav: { overview: "Przegląd", applications: "Aplikacje", deployments: "Wdrożenia", databases: "Bazy danych", domains: "Domeny",
+    registries: "Rejestry",
+  },
   server: {
     cpu: "CPU",
     memory: "Pamięć",
@@ -228,6 +230,19 @@ export const pl: Messages = {
     stepHealth: (path) => `Poczekamy na odpowiedź ${path}`,
     stepOpen: (hostname) => `Otworzysz ją pod adresem ${hostname}`,
     deploy: "Wdróż",
+  },
+  registries: {
+    title: "Rejestry",
+    description: "Dane logowania do prywatnych obrazów z plików Compose i Dockerfile.",
+    saved: "Zapisane dane logowania",
+    add: "Dodaj dane logowania",
+    host: "Adres rejestru",
+    username: "Nazwa użytkownika",
+    password: "Hasło lub token",
+    hint: "Użyj tokenu, który może tylko czytać obrazy. Jest szyfrowany na Twoim serwerze i nie da się go potem odczytać. Zapisanie tego samego adresu zastępuje dane logowania. Dla Docker Hub wpisz docker.io.",
+    save: "Zapisz",
+    remove: "Usuń",
+    removeNamed: (host) => `Usuń ${host}`,
   },
   github: {
     description: "Pozwala Deply czytać wybrane przez Ciebie repozytoria, także prywatne.",
@@ -530,7 +545,7 @@ export const pl: Messages = {
     },
     image_unavailable: {
       title: "Nie udało się pobrać obrazu.",
-      hint: "Sprawdź nazwę i tag w pliku Compose. Obrazy muszą być publiczne.",
+      hint: "Sprawdź nazwę i tag w pliku Compose. Dla prywatnego obrazu dodaj dane logowania w Rejestrach.",
     },
     service_failed: {
       title: "Jedna z usług nie wystartowała.",

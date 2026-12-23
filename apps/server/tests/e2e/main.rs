@@ -13,3 +13,4 @@ mod harness;
 mod logs;
 mod panel;
 mod recovery;
+mod registries;
