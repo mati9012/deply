@@ -14,6 +14,8 @@ run_installer() {
 }
 
 sudo sed --in-place /^XDG_/d /etc/environment
+getfacl --absolute-names /home
+sudo setfacl --remove-default /home
 installer="${2:-dist/install.sh}"
 output="$(run_installer "$installer")"
 grep -q "Setup code:" <<< "$output"
