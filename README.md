@@ -6,7 +6,7 @@
 
 Deply is a self-hosted deployment platform for your own VPS. Point it at a Git repository with a Dockerfile and it builds the image in a sandbox, starts the container, waits for its health check and only then sends it traffic.
 
-> Deply is in early development. The core works and is tested end to end, but there is no installer yet. Do not run it in production.
+> Deply is in early development. The core works and is tested end to end. Do not run it in production.
 
 ## What works today
 
@@ -32,7 +32,23 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 
 ## Not built yet
 
-Webhooks, deleting applications and databases, automatic backups outside the server, and the installer.
+Webhooks, deleting applications and databases, and automatic backups outside the server.
+
+## Install
+
+You need a server with Ubuntu 22.04 or newer that does not run anything in Docker yet. Run on it:
+
+```bash
+curl -fsSL https://github.com/mati9012/deply/releases/latest/download/install.sh -o install.sh && sudo bash install.sh
+```
+
+The script checks that the release was built by this repository on GitHub, creates a user `deply` without administrator rights, installs rootless Docker, PostgreSQL and the firewall, and starts Deply. At the end it prints how to open the panel and a setup code. The panel is reachable only through an SSH tunnel. Open ports 80 and 443 in the firewall of your provider if you want public applications.
+
+Run the same command to update. Settings and data stay, and the database is saved to `/home/deply/.local/state/deply/before-update.sql` first. For a new setup code:
+
+```bash
+sudo -iu deply bash -c 'set -a; . ~/deply/.env; ~/.local/bin/deply setup'
+```
 
 ## Run it locally
 

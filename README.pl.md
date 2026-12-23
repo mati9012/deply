@@ -6,7 +6,7 @@
 
 Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz repozytorium Git z Dockerfile, a Deply buduje obraz w izolacji, uruchamia kontener, czeka na health check i dopiero wtedy kieruje do niego ruch.
 
-> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e, ale nie ma jeszcze installera. Nie używaj go na produkcji.
+> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e. Nie używaj go na produkcji.
 
 ## Co już działa
 
@@ -32,7 +32,23 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 
 ## Czego jeszcze nie ma
 
-Webhooki, usuwanie aplikacji i baz danych, automatyczne kopie poza serwerem oraz installer.
+Webhooki, usuwanie aplikacji i baz danych oraz automatyczne kopie poza serwerem.
+
+## Instalacja
+
+Potrzebujesz serwera z Ubuntu 22.04 lub nowszym, na którym nic jeszcze nie działa w Dockerze. Uruchom na nim:
+
+```bash
+curl -fsSL https://github.com/mati9012/deply/releases/latest/download/install.sh -o install.sh && sudo bash install.sh
+```
+
+Skrypt sprawdza, czy wydanie zbudowało to repozytorium na GitHubie, zakłada użytkownika `deply` bez uprawnień administratora, instaluje rootless Dockera, PostgreSQL i firewall, a potem uruchamia Deply. Na końcu wypisuje, jak otworzyć panel, i kod startowy. Panel jest dostępny tylko przez tunel SSH. Jeśli aplikacje mają być publiczne, otwórz porty 80 i 443 w firewallu dostawcy.
+
+Aby zaktualizować Deply, uruchom to samo polecenie. Ustawienia i dane zostają, a przed zmianą baza zapisuje się do `/home/deply/.local/state/deply/before-update.sql`. Nowy kod startowy:
+
+```bash
+sudo -iu deply bash -c 'set -a; . ~/deply/.env; ~/.local/bin/deply setup'
+```
 
 ## Uruchomienie lokalne
 
