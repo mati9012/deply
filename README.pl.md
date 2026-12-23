@@ -36,7 +36,7 @@ Webhooki, usuwanie aplikacji i baz danych, automatyczne kopie poza serwerem oraz
 
 ## Uruchomienie lokalne
 
-Potrzebujesz Rusta, Node.js 22 lub nowszego, Dockera i `openssl`. Na Ubuntu `scripts/setup-rootless-docker.sh` zastępuje systemową usługę Dockera wersją rootless, więc nie uruchamiaj go na maszynie, na której działają już kontenery.
+Potrzebujesz Rusta, Node.js 22 lub nowszego, Dockera i `openssl`. Na Ubuntu `scripts/setup-rootless-docker.sh` zastępuje systemową usługę Dockera wersją rootless, więc nie uruchamiaj go na maszynie, na której działają już kontenery. Potem uruchom `scripts/setup-firewall.sh`, żeby aplikacje nie miały dostępu do Twojej sieci prywatnej i metadanych chmury.
 
 1. Skopiuj `.env.example` do `.env`. Wpisz to samo hasło w `DEPLY_POSTGRES_PASSWORD` i `DATABASE_URL`. Dobre hasło wygeneruje `openssl rand -hex 24`. Klucz szyfrujący sekrety powstaje przy pierwszym starcie w `~/.local/state/deply/secret.key` albo w `DEPLY_SECRET_KEY_FILE`. Trzymaj jego kopię razem z kopią bazy: bez niego Deply się nie uruchomi, a kopii zapasowych nie da się otworzyć. Kopie baz aplikacji są zapisywane w `~/.local/state/deply/backups` albo w `DEPLY_BACKUP_DIRECTORY`. Aby używać domen, ustaw `DEPLY_SERVER_ADDRESS` na publiczny adres IPv4 serwera; Deply zacznie wtedy słuchać na portach 80 i 443.
 2. Ustaw `DEPLY_DOCKER_SOCKET`, na przykład na `/run/user/1000/docker.sock`. Docker Desktop nie jest rootless, więc na komputerze deweloperskim ustaw też `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.

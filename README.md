@@ -36,7 +36,7 @@ Webhooks, deleting applications and databases, automatic backups outside the ser
 
 ## Run it locally
 
-You need Rust, Node.js 22 or newer, Docker and `openssl`. On Ubuntu, `scripts/setup-rootless-docker.sh` replaces the system Docker service with rootless Docker, so do not run it on a machine that already hosts containers.
+You need Rust, Node.js 22 or newer, Docker and `openssl`. On Ubuntu, `scripts/setup-rootless-docker.sh` replaces the system Docker service with rootless Docker, so do not run it on a machine that already hosts containers. Then run `scripts/setup-firewall.sh`, so that applications cannot reach your private network and the metadata of the cloud.
 
 1. Copy `.env.example` to `.env`. Put the same password in `DEPLY_POSTGRES_PASSWORD` and `DATABASE_URL`. `openssl rand -hex 24` makes a good one. The key that encrypts secrets is created on the first start in `~/.local/state/deply/secret.key`, or at `DEPLY_SECRET_KEY_FILE`. Back it up together with the database: without it Deply does not start and backups cannot be opened. Backups of application databases are written to `~/.local/state/deply/backups`, or to `DEPLY_BACKUP_DIRECTORY`. To use domains, set `DEPLY_SERVER_ADDRESS` to the public IPv4 address of the server; Deply then listens on ports 80 and 443.
 2. Set `DEPLY_DOCKER_SOCKET`, for example to `/run/user/1000/docker.sock`. Docker Desktop is not rootless, so on a development machine also set `DEPLY_ALLOW_ROOTFUL_DOCKER=true`.

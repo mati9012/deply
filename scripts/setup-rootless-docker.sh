@@ -29,7 +29,7 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=$DOCKER_KEYRING] https://
 sudo apt-get update --quiet
 sudo apt-get install --yes --quiet \
     containerd.io dbus-user-session docker-ce docker-ce-cli docker-ce-rootless-extras \
-    slirp4netns uidmap
+    nftables slirp4netns uidmap
 
 sudo systemctl disable --now docker.service docker.socket
 sudo rm -f /var/run/docker.sock
