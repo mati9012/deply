@@ -7,6 +7,30 @@ import {
   snapshot,
 } from "./support";
 
+const ENV_FILE = [
+  "\uFEFF# comment",
+  "PLAIN=one two # note",
+  "export HASH=a#b=c",
+  "SINGLE='a \\n $B # c'",
+  'DOUBLE="x\\ny \\"z\\"" # note',
+  'KEY="-----BEGIN-----',
+  "line=2",
+  '-----END-----"',
+  "EMPTY=",
+  "PLAIN=last",
+  "PORT=80",
+  "not a variable",
+  "",
+].join("\r\n");
+const ENV_VALUES = [
+  ["PLAIN", "last"],
+  ["HASH", "a#b=c"],
+  ["SINGLE", "a \\n $B # c"],
+  ["DOUBLE", 'x\ny "z"'],
+  ["KEY", "-----BEGIN-----\nline=2\n-----END-----"],
+  ["EMPTY", ""],
+] as const;
+
 test("the owner deploys a Compose file", async ({ page }) => {
   const problems = collectProblems(page);
   const heading = (name: string | RegExp) => page.getByRole("heading", { name });
@@ -26,7 +50,22 @@ test("the owner deploys a Compose file", async ({ page }) => {
     await expect(page.getByRole("radio", { name: /Docker Compose/ })).toBeChecked();
     await expect(page.getByLabel("Main service")).toBeVisible();
     await page.getByLabel("Memory").selectOption("256");
+    await page.getByLabel("Upload .env file").setInputFiles({
+      name: ".env.production",
+      mimeType: "text/plain",
+      buffer: Buffer.from(ENV_FILE),
+    });
+    await expect(page.getByLabel(/^(Secret|Variable) name$/)).toHaveCount(ENV_VALUES.length);
+    for (const [position, [name, value]] of ENV_VALUES.entries()) {
+      await expect(page.getByLabel(/^(Secret|Variable) name$/).nth(position)).toHaveValue(name);
+      await expect(page.getByLabel(/^(Secret|Variable) value$/).nth(position)).toHaveValue(value);
+    }
+    await expect(page.getByLabel("Variable name")).toHaveCount(1);
+    await expect(page.getByText("Skipped: not a variable, PORT")).toBeVisible();
     await snapshot(page, "compose-create");
+    for (let left = ENV_VALUES.length; left > 0; left -= 1) {
+      await button("Remove").first().click();
+    }
     await button("Deploy").click();
     await expect(heading("The Compose file cannot be used.")).toBeVisible();
     await expect(page.getByText("web: privileged is not supported.", { exact: true })).toBeVisible();
@@ -41,11 +80,27 @@ test("the owner deploys a Compose file", async ({ page }) => {
     await button("Save").click();
     await expect(page.getByRole("status")).toBeVisible();
     await page.getByRole("link", { name: "Environment" }).click();
-    await button("Add secret").click();
-    await page.getByLabel("Secret name").fill("DB_PASSWORD");
-    await page.getByLabel("Secret value").fill("browser-secret");
-    await button("Save").click();
-    await expect(page.getByText("DB_PASSWORD")).toBeVisible();
+    const upload = (text: string) =>
+      page.getByLabel("Upload .env file").first().setInputFiles({
+        name: ".env",
+        mimeType: "text/plain",
+        buffer: Buffer.from(text),
+      });
+    await upload("# nothing\n");
+    await expect(page.getByRole("alert")).toContainText("no variables");
+    await upload("DB_PASSWORD=old-secret\nLOG_LEVEL=\n");
+    await button("Save all").click();
+    await expect(page.getByRole("form", { name: "DB_PASSWORD" })).toBeVisible();
+    await expect(page.getByLabel("Value of LOG_LEVEL")).toHaveValue("");
+    await upload("PORT=1\nDB_PASSWORD='browser-secret'\nLOG_LEVEL=debug\nbad-name=x\n");
+    const review = page.getByRole("form", { name: "Upload .env file" });
+    await expect(review).toContainText("Will be replaced: DB_PASSWORD, LOG_LEVEL");
+    await expect(review).toContainText("Skipped: bad-name, PORT");
+    await expect(review).not.toContainText("browser-secret");
+    await snapshot(page, "env-review");
+    await button("Save all").click();
+    await expect(review).toBeHidden();
+    await expect(page.getByLabel("Value of LOG_LEVEL")).toHaveValue("debug");
     await button("Deploy").click();
     await expect(heading("v0.1.1 is live")).toBeVisible({ timeout: 120_000 });
   });
