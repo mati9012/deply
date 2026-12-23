@@ -50,7 +50,7 @@ export const en = {
     allRunning: "Everything is running",
     needsAttention: "Something needs your attention",
     empty: "Deploy your first application",
-    emptyHint: "Point Deply at a public GitHub repository with a Dockerfile.",
+    emptyHint: "Point Deply at a GitHub repository with a Dockerfile.",
     summary: (applications: number, databases: number, server: string | null) =>
       [
         plural(applications, "application", "applications"),
@@ -171,9 +171,10 @@ export const en = {
     name: "Name",
     slugHint: "Lowercase letters, digits and hyphens",
     source: "Source",
-    sourceHint: "Public repository on GitHub",
+    sourceHint: "Repository on GitHub",
     repository: "Repository",
-    repositoryFormat: "Use the form owner/name",
+    repositoryHint: "Name or a full link",
+    repositoryFormat: "Use owner/name or a link to github.com",
     branch: "Branch",
     build: "Build",
     dockerfile: "Dockerfile",
@@ -190,6 +191,32 @@ export const en = {
     stepHealth: (path: string) => `Wait until ${path} responds`,
     stepOpen: (hostname: string) => `Open it at ${hostname}`,
     deploy: "Deploy",
+  },
+  github: {
+    description: "Lets Deply read the repositories you choose, including private ones.",
+    connectTitle: "Connect your GitHub account",
+    steps: [
+      "GitHub asks you to create an app that belongs only to you.",
+      "You choose the repositories Deply can see.",
+      "You come back here and pick them from a list.",
+    ],
+    readOnly:
+      "Deply can only read code. The key of the app is encrypted on your server, and every build gets its own token for one repository.",
+    connect: "Connect GitHub",
+    connectedTo: (owner: string) => `Connected to ${owner}`,
+    available: (count: number) =>
+      count === 0
+        ? "Deply cannot see any repository yet. Choose them on GitHub."
+        : `Deply can see ${plural(count, "repository", "repositories")}.`,
+    private: "Private",
+    chooseRepositories: "Choose repositories",
+    disconnect: "Disconnect",
+    disconnectHint:
+      "After disconnecting, running applications keep working. Delete the app on GitHub too.",
+    appSettings: "App settings on GitHub",
+    yourRepositories: "Your repositories",
+    noMatch: "None of your repositories match.",
+    pickerHint: "Want a list with your private repositories?",
   },
   logs: {
     title: "Log output",
@@ -404,7 +431,7 @@ export const en = {
     },
     repository_not_found: {
       title: "The repository was not found.",
-      hint: "Check the name. Private repositories are not supported yet.",
+      hint: "Check the name. If it is private, connect GitHub and give Deply access to it.",
     },
     repository_too_large: {
       title: "The repository has too many branches and tags.",
@@ -448,6 +475,11 @@ export const en = {
       "This secret comes from a connected database. Disconnect the database to remove it.",
     database_url_taken: "This application already has DATABASE_URL. Remove it first.",
     database_busy: "The database is being prepared or restored. Try again shortly.",
+    github_connected: "This server is already connected to GitHub. Disconnect it first.",
+    github_registration_expired:
+      "This connection was not started here or has expired. Connect again.",
+    github_refused: "GitHub refused the connection. Disconnect it and connect again.",
+    github_unavailable: "GitHub did not respond correctly. Try again shortly.",
     action_unavailable: "This deployment can no longer be changed this way.",
     too_many_attempts: "Too many attempts. Wait a minute and try again.",
     internal_error: "Something went wrong on the server.",

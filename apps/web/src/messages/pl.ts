@@ -52,7 +52,7 @@ export const pl: Messages = {
     allRunning: "Wszystko działa",
     needsAttention: "Coś wymaga Twojej uwagi",
     empty: "Wdróż pierwszą aplikację",
-    emptyHint: "Wskaż Deply publiczne repozytorium GitHub z plikiem Dockerfile.",
+    emptyHint: "Wskaż Deply repozytorium GitHub z plikiem Dockerfile.",
     summary: (applications, databases, server) =>
       [
         plural(applications, "aplikacja", "aplikacje", "aplikacji"),
@@ -170,9 +170,10 @@ export const pl: Messages = {
     name: "Nazwa",
     slugHint: "Małe litery, cyfry i myślniki",
     source: "Źródło",
-    sourceHint: "Publiczne repozytorium na GitHubie",
+    sourceHint: "Repozytorium na GitHubie",
     repository: "Repozytorium",
-    repositoryFormat: "Użyj formatu właściciel/nazwa",
+    repositoryHint: "Nazwa albo cały link",
+    repositoryFormat: "Użyj właściciel/nazwa albo linku do github.com",
     branch: "Gałąź",
     build: "Build",
     dockerfile: "Dockerfile",
@@ -189,6 +190,32 @@ export const pl: Messages = {
     stepHealth: (path) => `Poczekamy na odpowiedź ${path}`,
     stepOpen: (hostname) => `Otworzysz ją pod adresem ${hostname}`,
     deploy: "Wdróż",
+  },
+  github: {
+    description: "Pozwala Deply czytać wybrane przez Ciebie repozytoria, także prywatne.",
+    connectTitle: "Połącz konto GitHub",
+    steps: [
+      "GitHub poprosi o utworzenie aplikacji, która należy tylko do Ciebie.",
+      "Wybierzesz repozytoria, które Deply może widzieć.",
+      "Wrócisz tutaj i wybierzesz je z listy.",
+    ],
+    readOnly:
+      "Deply może tylko czytać kod. Klucz aplikacji jest zaszyfrowany na Twoim serwerze, a każdy build dostaje osobny token do jednego repozytorium.",
+    connect: "Połącz z GitHub",
+    connectedTo: (owner) => `Połączono z ${owner}`,
+    available: (count) =>
+      count === 0
+        ? "Deply nie widzi jeszcze żadnego repozytorium. Wybierz je na GitHubie."
+        : `Deply widzi ${plural(count, "repozytorium", "repozytoria", "repozytoriów")}.`,
+    private: "Prywatne",
+    chooseRepositories: "Wybierz repozytoria",
+    disconnect: "Rozłącz",
+    disconnectHint:
+      "Po rozłączeniu działające aplikacje działają dalej. Usuń też aplikację na GitHubie.",
+    appSettings: "Ustawienia aplikacji na GitHubie",
+    yourRepositories: "Twoje repozytoria",
+    noMatch: "Żadne z Twoich repozytoriów nie pasuje.",
+    pickerHint: "Chcesz wybierać z listy także prywatne repozytoria?",
   },
   logs: {
     title: "Logi aplikacji",
@@ -403,7 +430,7 @@ export const pl: Messages = {
     },
     repository_not_found: {
       title: "Nie znaleziono repozytorium.",
-      hint: "Sprawdź nazwę. Prywatne repozytoria nie są jeszcze obsługiwane.",
+      hint: "Sprawdź nazwę. Jeśli jest prywatne, połącz GitHub i daj Deply do niego dostęp.",
     },
     repository_too_large: {
       title: "Repozytorium ma za dużo gałęzi i tagów.",
@@ -446,6 +473,11 @@ export const pl: Messages = {
     managed_variable: "Ten sekret pochodzi z połączonej bazy. Rozłącz bazę, aby go usunąć.",
     database_url_taken: "Ta aplikacja ma już DATABASE_URL. Najpierw go usuń.",
     database_busy: "Baza jest przygotowywana lub przywracana. Spróbuj za chwilę.",
+    github_connected: "Ten serwer jest już połączony z GitHubem. Najpierw go rozłącz.",
+    github_registration_expired:
+      "To połączenie nie zaczęło się tutaj albo wygasło. Połącz ponownie.",
+    github_refused: "GitHub odrzucił połączenie. Rozłącz go i połącz ponownie.",
+    github_unavailable: "GitHub nie odpowiedział poprawnie. Spróbuj za chwilę.",
     action_unavailable: "Tego wdrożenia nie można już w ten sposób zmienić.",
     too_many_attempts: "Za dużo prób. Odczekaj minutę i spróbuj ponownie.",
     internal_error: "Coś poszło nie tak na serwerze.",

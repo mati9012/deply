@@ -1,9 +1,13 @@
+mod app;
+
 use std::time::Duration;
 
 use deply_core::{BranchName, CommitSha, Failure, RepositoryName};
-use reqwest::{Client, ClientBuilder, Response, StatusCode, redirect::Policy};
+use reqwest::{Client, ClientBuilder, Method, Response, StatusCode, redirect::Policy};
 use serde::Deserialize;
 use url::Url;
+
+pub use app::{AccessToken, AppKey, GitHubAppError, Repository};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REFS_BYTES: usize = 16 * 1024 * 1024;
@@ -11,6 +15,7 @@ const ORIGIN: &str = "https://github.com";
 const API_ORIGIN: &str = "https://api.github.com";
 const MAX_COMMIT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MESSAGE_CHARACTERS: usize = 200;
+const TOKEN_USER: &str = "x-access-token";
 const LENGTH_PREFIX: usize = 4;
 const USER_AGENT: &str = concat!("deply/", env!("CARGO_PKG_VERSION"));
 
@@ -66,23 +71,24 @@ impl GitHub {
     }
 
     #[must_use]
+    pub fn origin(&self) -> &str {
+        self.origin.as_str().trim_end_matches('/')
+    }
+
+    #[must_use]
     pub fn clone_url(&self, repository: &RepositoryName) -> String {
-        format!(
-            "{}/{repository}.git",
-            self.origin.as_str().trim_end_matches('/')
-        )
+        format!("{}/{repository}.git", self.origin())
     }
 
     pub async fn commit_subject(
         &self,
         repository: &RepositoryName,
         commit: &CommitSha,
+        token: Option<&AccessToken>,
     ) -> Option<String> {
-        let url = format!(
-            "{}/repos/{repository}/commits/{commit}",
-            self.api_origin.as_str().trim_end_matches('/')
-        );
-        let mut response = self.client.get(url).send().await.ok()?;
+        let path = format!("/repos/{repository}/commits/{commit}");
+        let request = self.api(Method::GET, &path, token.map(AccessToken::expose));
+        let mut response = request.send().await.ok()?;
         if response.status() != StatusCode::OK {
             tracing::warn!(status = %response.status(), "GitHub did not return the commit message");
             return None;
@@ -96,23 +102,23 @@ impl GitHub {
         &self,
         repository: &RepositoryName,
         branch: &BranchName,
+        token: Option<&AccessToken>,
     ) -> Result<CommitSha, Failure> {
         let url = format!(
             "{}/info/refs?service=git-upload-pack",
             self.clone_url(repository)
         );
-        let mut response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| unreachable())?;
+        let mut request = self.client.get(url);
+        if let Some(token) = token {
+            request = request.basic_auth(TOKEN_USER, Some(token.expose()));
+        }
+        let mut response = request.send().await.map_err(|_| unreachable())?;
         match response.status() {
             StatusCode::OK => {}
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
                 return Err(Failure::permanent(
                     "repository_not_found",
-                    format!("{repository} does not exist on GitHub or is private."),
+                    format!("{repository} does not exist on GitHub or Deply has no access to it."),
                 ));
             }
             status if status.is_redirection() => {

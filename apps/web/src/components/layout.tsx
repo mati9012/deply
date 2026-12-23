@@ -17,6 +17,8 @@ const ICONS = {
     "M3 4.5C3 3 5.7 2 9 2s6 1 6 2.5S12.3 7 9 7 3 6 3 4.5zM3 4.5v9C3 15 5.7 16 9 16s6-1 6-2.5v-9M3 9c0 1.5 2.7 2.5 6 2.5s6-1 6-2.5",
   domains:
     "M9 2a7 7 0 1 0 0 14A7 7 0 0 0 9 2zM2 9h14M9 2c2 2 3 4.300 3 7s-1 5-3 7c-2-2-3-4.300-3-7s1-5 3-7z",
+  github:
+    "M5 6.5v5M13 6.5v1c0 2-1.500 2.500-4 2.500s-4 .5-4 1.500M5 2.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 11.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 2.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
 };
 
 export function Layout({ session, onSignedOut }: { session: Session; onSignedOut: () => void }) {
@@ -61,6 +63,9 @@ export function Layout({ session, onSignedOut }: { session: Session; onSignedOut
             </NavigationItem>
             <NavigationItem to="/domains" icon={ICONS.domains}>
               {messages.nav.domains}
+            </NavigationItem>
+            <NavigationItem to="/github" icon={ICONS.github}>
+              GitHub
             </NavigationItem>
           </nav>
           <ServerCard />

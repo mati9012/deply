@@ -8,6 +8,7 @@ mod environment;
 mod error;
 mod events;
 mod extract;
+mod github;
 mod guard;
 mod panel;
 mod projects;
@@ -30,6 +31,7 @@ use tower_http::{set_header::SetResponseHeaderLayer, timeout::TimeoutLayer};
 use url::Url;
 
 use error::ApiError;
+use github::PendingRegistration;
 
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -66,6 +68,7 @@ pub struct ApiState {
     auth_limiter: Arc<RateLimiter>,
     origin: Arc<str>,
     host: Arc<str>,
+    github_registration: Arc<PendingRegistration>,
     proxy_port: u16,
 }
 
@@ -87,6 +90,7 @@ impl ApiState {
             auth_limiter: Arc::new(RateLimiter::new(MAX_AUTH_ATTEMPTS, AUTH_WINDOW)),
             origin: public_url.origin().ascii_serialization().into(),
             host: public_url.authority().into(),
+            github_registration: Arc::default(),
             proxy_port,
         })
     }
@@ -145,6 +149,14 @@ pub fn router(state: ApiState) -> Router {
         .route("/deployments/{id}/logs", get(deployments::logs))
         .route("/deployments/{id}/cancel", post(deployments::cancel))
         .route("/deployments/{id}/restore", post(deployments::restore))
+        .route(
+            "/github",
+            get(github::find)
+                .post(github::connect)
+                .delete(github::disconnect),
+        )
+        .route("/github/registration", post(github::register))
+        .route("/github/repositories", get(github::repositories))
         .route("/server", get(server))
         .route("/ws", get(events::connect))
         .route_layer(from_fn_with_state(state.clone(), guard::require_session));

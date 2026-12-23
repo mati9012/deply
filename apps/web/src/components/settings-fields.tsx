@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Settings } from "../api";
 import { useMessages } from "../language";
+import { RepositoryField } from "./repository-field";
 import { Field } from "./ui";
 
 const MEMORY_OPTIONS = [128, 256, 512, 1024, 2048, 4096, 8192];
@@ -32,32 +33,7 @@ export function SettingsFields({
   return (
     <>
       <FormSection title={form.source} hint={form.sourceHint}>
-        <div className="field-row">
-          <Field label={form.repository}>
-            <input
-              required
-              name="repository"
-              placeholder="owner/name"
-              pattern="[A-Za-z0-9][A-Za-z0-9\-]{0,38}/[A-Za-z0-9_.\-]{1,100}"
-              title={form.repositoryFormat}
-              autoComplete="off"
-              spellCheck={false}
-              value={settings.repository}
-              onChange={(event) => change({ repository: event.target.value.trim() })}
-            />
-          </Field>
-          <Field label={form.branch}>
-            <input
-              required
-              name="branch"
-              maxLength={200}
-              autoComplete="off"
-              spellCheck={false}
-              value={settings.branch}
-              onChange={(event) => change({ branch: event.target.value.trim() })}
-            />
-          </Field>
-        </div>
+        <RepositoryField settings={settings} onChange={change} />
       </FormSection>
       <FormSection title={form.build}>
         <div className="choice">

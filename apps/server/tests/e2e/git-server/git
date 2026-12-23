@@ -1,4 +1,20 @@
 #!/bin/sh
 export GIT_PROJECT_ROOT=/srv/git
 export GIT_HTTP_EXPORT_ALL=1
+case "$PATH_INFO" in
+/private/*)
+    repository="${PATH_INFO#/}"
+    repository="${repository%%.git/*}"
+    credentials="$(printf '%s' "${HTTP_AUTHORIZATION#* }" | base64 -d 2> /dev/null || true)"
+    token="${credentials#x-access-token:}"
+    case "$token" in
+    '' | */* | "$credentials") allowed= ;;
+    *) allowed="$(cat "/srv/tokens/$token" 2> /dev/null || true)" ;;
+    esac
+    if [ "$allowed" != "$repository" ]; then
+        printf 'Status: 401 Unauthorized\r\nWWW-Authenticate: Basic realm="git"\r\n\r\n'
+        exit
+    fi
+    ;;
+esac
 exec git http-backend

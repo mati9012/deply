@@ -45,6 +45,7 @@ pub struct RuntimeConfig {
 pub struct BuildRequest {
     pub deployment_id: DeploymentId,
     pub clone_url: String,
+    pub access_token: Option<String>,
     pub commit: CommitSha,
     pub log: mpsc::Sender<String>,
 }

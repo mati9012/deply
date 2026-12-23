@@ -18,6 +18,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use crate::github::FakeGitHub;
+
 const GIT_IMAGE: &str = "deply-e2e-git-server";
 const GIT_HOST: &str = "git-server.test";
 const FIRST_EPHEMERAL_PORT: u16 = 32768;
@@ -36,6 +38,7 @@ pub struct Stack {
     pub resolver: Resolver,
     postgres_port: u16,
     git_port: u16,
+    pub github: FakeGitHub,
     server: Option<JoinHandle<Result<()>>>,
     client: Client,
 }
@@ -43,7 +46,9 @@ pub struct Stack {
 impl Stack {
     pub async fn start() -> Result<Self> {
         let instance = format!("deply-e2e-{}", &Uuid::new_v4().simple().to_string()[..8]);
+        let github = FakeGitHub::start(format!("{instance}-git")).await?;
         let mut stack = Self {
+            github,
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, free_port().await?)),
             proxy_port: free_port().await?,
             public_access: None,
@@ -120,14 +125,9 @@ impl Stack {
             GIT_HOST,
             "--publish",
             &format!("127.0.0.1:{0}:{0}", self.git_port),
+            "--env",
+            &format!("PORT={}", self.git_port),
             GIT_IMAGE,
-            "busybox-extras",
-            "httpd",
-            "-f",
-            "-p",
-            &self.git_port.to_string(),
-            "-h",
-            "/srv/www",
         ])?;
         Ok(())
     }
@@ -148,8 +148,8 @@ impl Stack {
             )
             .parse()?,
             github: GitHub::new(
-                format!("http://{GIT_HOST}:{}/cgi-bin/git", self.git_port).parse()?,
-                format!("http://{GIT_HOST}:{}/cgi-bin/api", self.git_port).parse()?,
+                self.git_origin().parse()?,
+                self.github.url().parse()?,
                 Client::builder().no_proxy().resolve(GIT_HOST, git_address),
             )?,
             runtime: RuntimeConfig {
@@ -158,6 +158,10 @@ impl Stack {
                 allows_rootful_docker: true,
             },
         })
+    }
+
+    pub fn git_origin(&self) -> String {
+        format!("http://{GIT_HOST}:{}/cgi-bin/git", self.git_port)
     }
 
     pub fn secret_key_file(&self) -> PathBuf {

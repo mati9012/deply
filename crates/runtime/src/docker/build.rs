@@ -12,7 +12,7 @@ use futures_util::{Stream, StreamExt, TryStreamExt, stream};
 use tokio::{sync::mpsc, time::timeout};
 
 use super::{BYTES_PER_MEGABYTE, DockerRuntime, optional};
-use crate::{BuildRequest, RuntimeError, lines::LineBuffer};
+use crate::{BuildRequest, RuntimeError, lines::LineBuffer, secrets::HiddenValues};
 
 pub const BUILDKIT_IMAGE: &str = "moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585";
 const BUILD_TIMEOUT: Duration = Duration::from_mins(15);
@@ -21,6 +21,8 @@ const BUILD_NANO_CPUS: i64 = 2_000_000_000;
 const BUILD_PIDS_LIMIT: i64 = 1024;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024 * 1024;
 const PENDING_IMAGE_CHUNKS: usize = 16;
+
+const TOKEN_VARIABLE: &str = "DEPLY_REPOSITORY_TOKEN";
 
 type ImageChunk = Result<Bytes, io::Error>;
 
@@ -66,7 +68,12 @@ async fn build(
 
     let (sender, receiver) = mpsc::channel(PENDING_IMAGE_CHUNKS);
     let (forwarded, loaded) = tokio::join!(
-        forward_output(attached.output, sender, &request.log),
+        forward_output(
+            attached.output,
+            sender,
+            LineBuffer::new(HiddenValues::new(request.access_token.as_deref())),
+            &request.log
+        ),
         load_image(runtime, receiver),
     );
     forwarded?;
@@ -76,17 +83,26 @@ async fn build(
 }
 
 fn sandbox(runtime: &DockerRuntime, request: &BuildRequest, tag: &str) -> ContainerCreateBody {
-    let command = [
-        "build",
-        "--progress=plain",
-        "--frontend=dockerfile.v0",
-        &format!("--opt=context={}#{}", request.clone_url, request.commit),
-        &format!("--output=type=docker,name={tag}"),
+    let mut command = vec![
+        "build".to_owned(),
+        "--progress=plain".to_owned(),
+        "--frontend=dockerfile.v0".to_owned(),
+        format!("--opt=context={}#{}", request.clone_url, request.commit),
+        format!("--output=type=docker,name={tag}"),
     ];
+    let mut environment = Vec::new();
+    if let Some(token) = &request.access_token {
+        let host = repository_host(&request.clone_url);
+        command.push(format!(
+            "--secret=id=GIT_AUTH_TOKEN.{host},env={TOKEN_VARIABLE}"
+        ));
+        environment.push(format!("{TOKEN_VARIABLE}={token}"));
+    }
     ContainerCreateBody {
         image: Some(BUILDKIT_IMAGE.to_owned()),
         entrypoint: Some(vec!["buildctl-daemonless.sh".to_owned()]),
-        cmd: Some(command.map(str::to_owned).to_vec()),
+        cmd: Some(command),
+        env: Some(environment),
         labels: Some(runtime.deployment_labels("build", request.deployment_id)),
         attach_stdout: Some(true),
         attach_stderr: Some(true),
@@ -115,12 +131,19 @@ fn sandbox(runtime: &DockerRuntime, request: &BuildRequest, tag: &str) -> Contai
     }
 }
 
+fn repository_host(clone_url: &str) -> &str {
+    let address = clone_url
+        .split_once("://")
+        .map_or(clone_url, |(_, address)| address);
+    address.split('/').next().unwrap_or(address)
+}
+
 async fn forward_output(
     mut output: impl Stream<Item = Result<LogOutput, DockerError>> + Unpin,
     image: mpsc::Sender<ImageChunk>,
+    mut buffer: LineBuffer,
     log: &mpsc::Sender<String>,
 ) -> Result<(), Failure> {
-    let mut buffer = LineBuffer::default();
     let mut image_bytes = 0;
     while let Some(chunk) = output.next().await {
         match chunk.map_err(RuntimeError::from)? {
