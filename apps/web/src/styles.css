@@ -195,6 +195,11 @@ a.muted {
   color: var(--background);
 }
 
+.button-danger,
+.button-danger:hover {
+  color: var(--bad);
+}
+
 .button:disabled {
   opacity: 0.5;
   cursor: default;
@@ -694,6 +699,10 @@ td.numeric {
 
 .field {
   flex: 1 1 200px;
+}
+
+.stack > .field {
+  flex: none;
 }
 
 .field,

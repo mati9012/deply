@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::{io, net::IpAddr};
 
 use deply_core::{ApplicationId, Failure, UserId};
 use deply_database::DatabaseError;
@@ -35,6 +35,26 @@ pub enum ControlError {
     NotStarted(Failure),
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum DeletionError {
+    #[error(transparent)]
+    Control(#[from] ControlError),
+    #[error("the backup files could not be removed")]
+    File(#[from] io::Error),
+}
+
+impl From<DatabaseError> for DeletionError {
+    fn from(error: DatabaseError) -> Self {
+        Self::Control(error.into())
+    }
+}
+
+impl From<RuntimeError> for DeletionError {
+    fn from(error: RuntimeError) -> Self {
+        Self::Control(error.into())
+    }
+}
+
 impl From<Failure> for ControlError {
     fn from(failure: Failure) -> Self {
         Self::NotStarted(failure)
@@ -53,6 +73,26 @@ impl DeploymentEngine {
         self.events
             .publish(Event::ApplicationChanged { application_id });
         result
+    }
+
+    pub async fn delete_application(
+        &self,
+        application_id: ApplicationId,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), DeletionError> {
+        let _change = self.version_change.lock().await;
+        let lock = self.database.lock_application(application_id).await?;
+        let application = self.database.find_application(application_id).await?;
+        self.runtime
+            .delete_application(application_id, application.live_deployment_id)
+            .await?;
+        self.delete_backup_files(application_id.0).await?;
+        lock.delete(user_id, ip).await?;
+        self.images_released.notify_one();
+        self.events
+            .publish(Event::ApplicationChanged { application_id });
+        Ok(self.refresh_routes().await?)
     }
 
     async fn run_action(

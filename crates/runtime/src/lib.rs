@@ -267,6 +267,11 @@ pub trait ContainerRuntime: Send + Sync {
     async fn stop_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
+    async fn delete_application(
+        &self,
+        id: ApplicationId,
+        live: Option<DeploymentId>,
+    ) -> Result<(), RuntimeError>;
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError>;
     async fn remove_unused_images(
         &self,
@@ -286,6 +291,7 @@ pub trait ContainerRuntime: Send + Sync {
         input: &mut (dyn AsyncRead + Send + Unpin),
     ) -> Result<(), RuntimeError>;
     async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError>;
+    async fn delete_service(&self, service: &str) -> Result<(), RuntimeError>;
     async fn service_status(&self, service: &str) -> Result<ContainerStatus, RuntimeError>;
     async fn service_usage(&self, service: &str) -> Result<Option<ContainerUsage>, RuntimeError>;
     async fn connect_service(

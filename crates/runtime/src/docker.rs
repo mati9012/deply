@@ -558,6 +558,14 @@ impl ContainerRuntime for DockerRuntime {
         self.remove_deployment(id).await
     }
 
+    async fn delete_application(
+        &self,
+        id: ApplicationId,
+        live: Option<DeploymentId>,
+    ) -> Result<(), RuntimeError> {
+        self.remove_everything_of(id, live).await
+    }
+
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError> {
         let filters = HashMap::from([(
             "label",
@@ -712,6 +720,13 @@ impl ContainerRuntime for DockerRuntime {
             ..Default::default()
         };
         self.create_and_start(&name, body).await
+    }
+
+    async fn delete_service(&self, service: &str) -> Result<(), RuntimeError> {
+        let name = self.resource_name(service);
+        self.remove(&name).await?;
+        self.remove_volume(&name).await?;
+        self.remove_network(&name).await
     }
 
     async fn connect_service(

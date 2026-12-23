@@ -12,12 +12,13 @@ use std::{
 
 use anyhow::{Context, Result};
 use deply_api::{ApiState, public_router, router};
-use deply_auth::{generate_setup_code, hash_setup_code};
+use deply_auth::{Password, PasswordHasher, generate_setup_code, hash_setup_code};
 use deply_database::Database;
 use deply_deployment::{DeploymentEngine, Events, Vault};
 use deply_monitoring::{Monitor, ServerStatus};
 use deply_proxy::Proxy;
 use deply_runtime::{ContainerRuntime, DockerRuntime};
+use deply_secrets::generate_password;
 use tokio::net::{TcpListener, UnixListener};
 
 pub use config::Config;
@@ -131,6 +132,23 @@ pub async fn reset_two_factor(config: Config, output: &mut impl Write) -> Result
     writeln!(
         output,
         "Two-factor login is off and everyone is signed out. Sign in with the password and turn it on again."
+    )?;
+    Ok(())
+}
+
+pub async fn reset_password(config: Config, output: &mut impl Write) -> Result<()> {
+    let database = Database::connect(config.database).await?;
+    let password = generate_password()?;
+    let hash = PasswordHasher::new()?
+        .hash(Password::try_from(password.clone())?)
+        .await?;
+    let email = database
+        .reset_password(&hash)
+        .await
+        .context("this server has no owner account yet")?;
+    writeln!(
+        output,
+        "Everyone is signed out. Sign in as {email} with this password and change it in your account:\n{password}"
     )?;
     Ok(())
 }

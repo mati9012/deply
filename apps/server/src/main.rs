@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use deply::{Config, issue_setup_code, reset_two_factor, serve};
+use deply::{Config, issue_setup_code, reset_password, reset_two_factor, serve};
 use tokio::{
     net::TcpListener,
     signal::unix::{SignalKind, signal},
@@ -17,10 +17,11 @@ async fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("server") => run_server().await,
         Some("setup") => issue_setup_code(Config::from_env()?, &mut std::io::stdout()).await,
+        Some("reset-password") => reset_password(Config::from_env()?, &mut std::io::stdout()).await,
         Some("reset-two-factor") => {
             reset_two_factor(Config::from_env()?, &mut std::io::stdout()).await
         }
-        _ => bail!("usage: deply <server|setup|reset-two-factor>"),
+        _ => bail!("usage: deply <server|setup|reset-password|reset-two-factor>"),
     }
 }
 

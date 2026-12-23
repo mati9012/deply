@@ -28,7 +28,7 @@ visitor ──> Caddy ──> application container (private network)
 | `monitoring` | Application state, CPU and memory history, server usage |
 | `api` | HTTP routes and request guards |
 | `apps/web` | React panel, compiled to static files and embedded in the binary |
-| `apps/server` | Configuration, the `server` and `setup` commands, end-to-end tests |
+| `apps/server` | Configuration, the `server`, `setup`, `reset-password` and `reset-two-factor` commands, end-to-end tests |
 
 ## Deployment
 
@@ -129,6 +129,10 @@ Restoring checks the whole file, stops the application, backs up the current dat
 
 The owner can download any backup. Deply decrypts it on the way, so the file opens without Deply: `pg_restore` reads the database backups and `tar` the application backups.
 
+## Deleting
+
+Deleting an application removes its containers, networks, volumes and backup files, and then its rows in PostgreSQL in one transaction. If a step fails, the application stays in the panel and the owner deletes it again, because every step can be repeated. An application cannot be deleted during a deployment, a backup or a restore. Its images go with the next cleanup, which starts right away. A database can be deleted only after every application is disconnected from it. A project disappears with its last application or database. The audit log keeps every deletion.
+
 ## Live events
 
 `/api/v1/ws` sends deployment changes, build log lines and application changes. It requires a session and the `Origin` of the panel, and closes within 15 seconds after the session ends. Clients that fall behind are disconnected and load the current state again.
@@ -169,6 +173,8 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Ports 80 and 443 | `ip_unprivileged_port_start=80` set by the setup script | Works with rootless Docker without firewall rules |
 | Installation | One script that downloads a release and verifies its Sigstore signature against the release workflow of this repository | A replaced file is refused even if the release page is taken over |
 | Two-factor login | Codes from an authenticator app, and `deply reset-two-factor` on the server for a lost phone | The owner always has SSH access, so there are no recovery codes to keep safe |
+| Deleting | Everything goes, with the backups, after the name is typed | Nothing takes up the disk or stays readable after the owner deleted it |
+| Forgotten password | `deply reset-password` on the server prints a random one | Works without email and without a public route |
 | Database backups | On the server, encrypted with the secret key | No other service needed. They do not protect against losing the server; copies outside it come later |
 | Restoring a backup | The current state is always backed up first | A wrong choice can be undone |
 | License | AGPL-3.0-only | Hosted modifications stay open |

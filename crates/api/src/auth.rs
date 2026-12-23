@@ -12,7 +12,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    ApiState, cookie, error::ApiError, extract::JsonBody, two_factor::require_second_factor,
+    ApiState, cookie,
+    error::ApiError,
+    extract::JsonBody,
+    two_factor::{require_password, require_second_factor},
 };
 
 type SessionCookie = [(HeaderName, HeaderValue); 1];
@@ -30,6 +33,14 @@ pub struct Registration {
 pub struct Credentials {
     email: String,
     password: String,
+    code: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordChange {
+    password: String,
+    new_password: String,
     code: Option<String>,
 }
 
@@ -113,6 +124,31 @@ pub async fn logout(
         .end_session(&hash_token(token), session.user_id, address.ip())
         .await?;
     Ok((StatusCode::NO_CONTENT, set_cookie(cookie::clear())?))
+}
+
+pub async fn change_password(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    headers: HeaderMap,
+    JsonBody(request): JsonBody<PasswordChange>,
+) -> Result<StatusCode, ApiError> {
+    let token = cookie::session_token(&headers).ok_or(ApiError::Unauthenticated)?;
+    let new_password = Password::try_from(request.new_password)
+        .map_err(|error| ApiError::InvalidRequest(error.to_string()))?;
+    let login = require_password(&state, &session, request.password, address.ip()).await?;
+    require_second_factor(&state, &login, request.code.as_deref(), address.ip()).await?;
+    let password_hash = state.hasher.hash(new_password).await?;
+    state
+        .database
+        .change_password(
+            session.user_id,
+            &password_hash,
+            &hash_token(token),
+            address.ip(),
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn session(Extension(session): Extension<SessionRecord>) -> Json<Value> {

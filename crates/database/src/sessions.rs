@@ -1,4 +1,7 @@
-use std::{net::IpAddr, time::Duration};
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    time::Duration,
+};
 
 use deply_core::{EmailAddress, UserId};
 use sqlx::{Executor, Postgres};
@@ -158,6 +161,62 @@ impl Database {
         .bind(OffsetDateTime::now_utc() - SESSION_IDLE_LIMIT)
         .fetch_optional(&self.pool)
         .await?)
+    }
+
+    pub async fn change_password(
+        &self,
+        user_id: UserId,
+        password_hash: &str,
+        token_hash: &str,
+        ip: IpAddr,
+    ) -> Result<(), DatabaseError> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
+            .bind(user_id)
+            .bind(password_hash)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2")
+            .bind(user_id)
+            .bind(token_hash)
+            .execute(&mut *transaction)
+            .await?;
+        insert_audit(
+            &mut *transaction,
+            AuditEntry {
+                user_id: Some(user_id),
+                action: "auth.password",
+                resource: "owner",
+                ip,
+                result: AuditResult::Success,
+            },
+        )
+        .await?;
+        Ok(transaction.commit().await?)
+    }
+
+    pub async fn reset_password(&self, password_hash: &str) -> Result<String, DatabaseError> {
+        let mut transaction = self.pool.begin().await?;
+        let email = sqlx::query_scalar("UPDATE users SET password_hash = $1 RETURNING email")
+            .bind(password_hash)
+            .fetch_one(&mut *transaction)
+            .await?;
+        sqlx::query("DELETE FROM sessions")
+            .execute(&mut *transaction)
+            .await?;
+        insert_audit(
+            &mut *transaction,
+            AuditEntry {
+                user_id: None,
+                action: "auth.password_reset",
+                resource: "owner",
+                ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                result: AuditResult::Success,
+            },
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(email)
     }
 
     pub async fn end_session(

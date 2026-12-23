@@ -16,8 +16,10 @@ pub enum DatabaseError {
     ManagedVariable,
     #[error("the application already has this variable")]
     VariableTaken,
-    #[error("the database is not ready or is being restored")]
+    #[error("the database is not ready or is being backed up or restored")]
     DatabaseBusy,
+    #[error("applications are still connected to the database")]
+    DatabaseConnected,
     #[error("the data of the application is being backed up or restored")]
     ApplicationBusy,
     #[error("the application keeps no data that can be backed up")]

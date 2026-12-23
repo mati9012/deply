@@ -114,6 +114,13 @@ impl DeploymentEngine {
         }
     }
 
+    pub(crate) async fn delete_backup_files(&self, owner: Uuid) -> io::Result<()> {
+        match fs::remove_dir_all(self.backup_directory.join(owner.to_string())).await {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) async fn write_backup(
         &self,
         owner: Uuid,

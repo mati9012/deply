@@ -1,4 +1,6 @@
-use std::{collections::HashMap, net::SocketAddr, num::NonZeroU16, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap, error::Error, net::SocketAddr, num::NonZeroU16, sync::Arc, time::Duration,
+};
 
 use axum::{
     Extension, Json,
@@ -359,18 +361,47 @@ async fn control(
     action: ApplicationAction,
 ) -> Result<StatusCode, ApiError> {
     let engine = Arc::clone(&state.engine);
-    let task = tokio::spawn(async move {
-        let result = engine
+    finish_in_background(async move {
+        engine
             .control(id, action, session.user_id, address.ip())
-            .await;
+            .await
+    })
+    .await
+}
+
+pub async fn remove(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    PathId(id): PathId<ApplicationId>,
+) -> Result<StatusCode, ApiError> {
+    let engine = Arc::clone(&state.engine);
+    finish_in_background(async move {
+        engine
+            .delete_application(id, session.user_id, address.ip())
+            .await
+    })
+    .await
+}
+
+pub async fn finish_in_background<E>(
+    work: impl Future<Output = Result<(), E>> + Send + 'static,
+) -> Result<StatusCode, ApiError>
+where
+    E: Error + Into<ApiError> + Send + 'static,
+{
+    let task = tokio::spawn(async move {
+        let result = work.await;
         if let Err(error) = &result {
-            tracing::warn!(%id, %error, "the application was not controlled");
+            tracing::warn!(%error, "the requested change was not finished");
         }
         result
     });
     match timeout(CONTROL_WAIT, task).await {
         Ok(finished) => {
-            finished.map_err(|_| ApiError::Internal)??;
+            finished
+                .map_err(|_| ApiError::Internal)?
+                .map_err(Into::into)?;
             Ok(StatusCode::NO_CONTENT)
         }
         Err(_) => Ok(StatusCode::ACCEPTED),

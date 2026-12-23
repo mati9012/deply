@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router";
 import { type Database, post, request } from "../api";
 import { BackupList } from "../components/backup-list";
+import { Deletion } from "../components/deletion";
 import { DatabaseState, ErrorNotice, Loading } from "../components/ui";
 import { formatGigabytes, formatMemory, formatPercent } from "../format";
 import { useLanguage, useMessages } from "../language";
@@ -15,7 +16,7 @@ interface SectionProps {
 }
 
 export function DatabaseScreen() {
-  const { databases: texts } = useMessages();
+  const { databases: texts, deletion } = useMessages();
   const { id = "" } = useParams();
   const { data: database, error, reload } = useResource<Database>(`/databases/${id}`, {
     reloadOn: (event) => event.type === "database.changed" && event.database_id === id,
@@ -67,6 +68,12 @@ export function DatabaseScreen() {
         <Backups database={database} reload={reload} />
         <Storage database={database} />
       </div>
+      <Deletion
+        path={`/databases/${id}`}
+        name={database.name}
+        explanation={deletion.database}
+        returnTo="/databases"
+      />
     </>
   );
 }

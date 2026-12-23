@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Extension, Json,
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ApiState,
+    applications::finish_in_background,
     error::ApiError,
     extract::{JsonBody, PathId},
 };
@@ -116,6 +117,21 @@ pub async fn find(
         applications,
         backups: state.database.list_backups(id).await?,
     }))
+}
+
+pub async fn remove(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    PathId(id): PathId<DatabaseId>,
+) -> Result<StatusCode, ApiError> {
+    let engine = Arc::clone(&state.engine);
+    finish_in_background(async move {
+        engine
+            .delete_database(id, session.user_id, address.ip())
+            .await
+    })
+    .await
 }
 
 pub async fn connect(

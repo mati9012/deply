@@ -28,7 +28,7 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | `monitoring` | Stan aplikacji, historia CPU i pamięci, zużycie serwera |
 | `api` | Trasy HTTP i ochrona żądań |
 | `apps/web` | Panel w React, kompilowany do statycznych plików i wbudowany w plik wykonywalny |
-| `apps/server` | Konfiguracja, polecenia `server` i `setup`, testy e2e |
+| `apps/server` | Konfiguracja, polecenia `server`, `setup`, `reset-password` i `reset-two-factor`, testy e2e |
 
 ## Wdrożenie
 
@@ -129,6 +129,10 @@ Przywracanie sprawdza cały plik, zatrzymuje aplikację, tworzy kopię obecnych 
 
 Właściciel może pobrać każdą kopię. Deply odszyfrowuje ją w trakcie wysyłania, więc plik otworzy się bez Deply: kopie baz czyta `pg_restore`, a kopie aplikacji `tar`.
 
+## Usuwanie
+
+Usunięcie aplikacji kasuje jej kontenery, sieci, wolumeny i pliki kopii, a na końcu jej wiersze w PostgreSQL w jednej transakcji. Gdy któryś krok się nie uda, aplikacja zostaje w panelu i właściciel usuwa ją ponownie, bo każdy krok można powtórzyć. Nie da się usunąć aplikacji w czasie wdrożenia, tworzenia kopii ani przywracania. Jej obrazy znikają przy najbliższym sprzątaniu, które zaczyna się od razu. Bazę można usunąć dopiero po rozłączeniu wszystkich aplikacji. Projekt znika razem z ostatnią aplikacją lub bazą. Każde usunięcie zostaje w audit logu.
+
 ## Zdarzenia na żywo
 
 `/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.
@@ -169,6 +173,8 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Porty 80 i 443 | `ip_unprivileged_port_start=80` ustawiane przez skrypt | Działa z rootless Dockerem bez reguł firewalla |
 | Instalacja | Jeden skrypt, który pobiera wydanie i sprawdza jego podpis Sigstore z procesu wydawania tego repozytorium | Podmieniony plik zostanie odrzucony nawet po przejęciu strony wydań |
 | Logowanie dwuskładnikowe | Kody z aplikacji uwierzytelniającej, a po zgubieniu telefonu `deply reset-two-factor` na serwerze | Właściciel zawsze ma dostęp przez SSH, więc nie trzeba pilnować kodów zapasowych |
+| Usuwanie | Znika wszystko, także kopie, po wpisaniu nazwy | Nic nie zajmuje dysku i nie da się odczytać po usunięciu przez właściciela |
+| Zapomniane hasło | `deply reset-password` na serwerze wypisuje losowe hasło | Działa bez e-maila i bez publicznej trasy |
 | Kopie baz | Na serwerze, zaszyfrowane kluczem sekretów | Nie potrzeba innej usługi. Nie chronią przed utratą serwera; kopie poza nim dojdą później |
 | Przywracanie kopii | Zawsze najpierw kopia obecnego stanu | Zły wybór można cofnąć |
 | Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |

@@ -6,10 +6,33 @@ use sqlx::{Postgres, Transaction};
 use crate::{
     AuditEntry, AuditResult, BackupKind, BackupRecord, Database, DatabaseError, DatabaseRecord,
     audit::insert_audit,
+    control::delete_empty_project,
     environment::{StoredValue, change_revision, insert_entry},
 };
 
 const KEPT_BACKUPS: i64 = 7;
+
+pub struct DatabaseLock {
+    transaction: Transaction<'static, Postgres>,
+    id: DatabaseId,
+}
+
+impl DatabaseLock {
+    pub async fn delete(mut self, user_id: UserId, ip: IpAddr) -> Result<(), DatabaseError> {
+        sqlx::query("DELETE FROM backups WHERE database_id = $1")
+            .bind(self.id)
+            .execute(&mut *self.transaction)
+            .await?;
+        let project_id =
+            sqlx::query_scalar("DELETE FROM databases WHERE id = $1 RETURNING project_id")
+                .bind(self.id)
+                .fetch_one(&mut *self.transaction)
+                .await?;
+        delete_empty_project(&mut self.transaction, project_id).await?;
+        let resource = self.id.to_string();
+        commit(self.transaction, "database.delete", &resource, user_id, ip).await
+    }
+}
 
 pub struct NewDatabase<'a> {
     pub id: DatabaseId,
@@ -65,6 +88,35 @@ impl Database {
         .bind(only)
         .fetch_all(&self.pool)
         .await?)
+    }
+
+    pub async fn lock_unused_database(
+        &self,
+        id: DatabaseId,
+    ) -> Result<DatabaseLock, DatabaseError> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM databases WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *transaction)
+            .await?;
+        let (is_connected, is_busy): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS (SELECT FROM environment_entries WHERE database_id = $1),
+                    EXISTS (SELECT FROM backups WHERE database_id = $1 AND finished_at IS NULL)
+                        OR EXISTS (
+                            SELECT FROM databases
+                            WHERE id = $1 AND restoring_backup_id IS NOT NULL
+                        )",
+        )
+        .bind(id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if is_connected {
+            return Err(DatabaseError::DatabaseConnected);
+        }
+        if is_busy {
+            return Err(DatabaseError::DatabaseBusy);
+        }
+        Ok(DatabaseLock { transaction, id })
     }
 
     pub async fn database_password(&self, id: DatabaseId) -> Result<Vec<u8>, DatabaseError> {

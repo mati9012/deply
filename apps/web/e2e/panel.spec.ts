@@ -215,7 +215,8 @@ test("the owner sets up the server and manages an application", async ({ page, c
   await test.step("turns on two-factor login", async () => {
     await button("Menu").click();
     await page.getByRole("link", { name: EMAIL }).click();
-    await page.getByLabel("Hasło").fill(PASSWORD);
+    const twoFactor = page.getByRole("region", { name: "Logowanie dwuskładnikowe" });
+    await twoFactor.getByLabel("Hasło").fill(PASSWORD);
     await button("Włącz").click();
     await expect(page.getByRole("img", { name: /^Kod QR/ })).toBeVisible();
     secret = (await page.locator("code").textContent()) ?? "";
@@ -224,6 +225,20 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await page.getByLabel("Kod z aplikacji").fill(codeAfter(secret, 0));
     await button("Potwierdź").click();
     await expect(page.getByText("Logowanie dwuskładnikowe jest włączone")).toBeVisible();
+  });
+
+  const newPassword = "an even better horse staple";
+  await test.step("changes the password", async () => {
+    const form = page.getByRole("region", { name: "Zmień hasło" });
+    await form.getByLabel("Obecne hasło").fill("not the right password");
+    await form.getByLabel("Nowe hasło").fill(newPassword);
+    await form.getByLabel("Kod z aplikacji").fill(codeAfter(secret, 1));
+    await button("Zmień hasło").click();
+    await expect(form.getByRole("alert")).toContainText("Hasło jest nieprawidłowe");
+    await form.getByLabel("Obecne hasło").fill(PASSWORD);
+    await button("Zmień hasło").click();
+    await expect(form.getByRole("status")).toContainText("Hasło jest zmienione");
+    await expectNoHorizontalOverflow(page);
   });
 
   await test.step("signs out and in again", async () => {
@@ -235,15 +250,30 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await page.getByLabel("Hasło").fill("not the right password");
     await button("Zaloguj się").click();
     await expect(page.getByRole("alert")).toContainText("nieprawidłowe");
-    await page.getByLabel("Hasło").fill(PASSWORD);
+    await page.getByLabel("Hasło").fill(newPassword);
     await button("Zaloguj się").click();
     await page.getByLabel("Kod z aplikacji").fill("12345");
     await button("Zaloguj się").click();
     await expect(heading("Zaloguj się")).toBeVisible();
-    await page.getByLabel("Kod z aplikacji").fill(codeAfter(secret, 1));
-    await snapshot(page, "login-code");
-    await button("Zaloguj się").click();
-    await expect(heading("Twoje konto")).toBeVisible();
+    await expect(async () => {
+      await page.getByLabel("Kod z aplikacji").fill(codeAfter(secret, 1));
+      await button("Zaloguj się").click();
+      await expect(heading("Twoje konto")).toBeVisible({ timeout: 2_000 });
+    }).toPass({ intervals: [10_000], timeout: 50_000 });
+  });
+
+  await test.step("deletes the application only after its name is typed", async () => {
+    await page.goto("/applications");
+    await page.getByRole("link", { name: "web", exact: true }).click();
+    await page.getByRole("link", { name: "Ustawienia" }).click();
+    await button("Usuń").click();
+    await expect(button("Usuń na zawsze")).toBeDisabled();
+    await page.getByLabel("Wpisz web, aby potwierdzić").fill("web");
+    await expectNoHorizontalOverflow(page);
+    await snapshot(page, "phone-delete-pl");
+    await button("Usuń na zawsze").click();
+    await expect(heading("Aplikacje")).toBeVisible();
+    await expect(page.getByRole("link", { name: "web", exact: true })).toBeHidden();
   });
 
   expect(problems).toEqual([]);

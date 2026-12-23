@@ -67,6 +67,22 @@ export const pl: Messages = {
     codeHint: "6 cyfr, co 30 sekund nowy kod",
     confirm: "Potwierdź",
     disable: "Wyłącz",
+    changePassword: "Zmień hasło",
+    changePasswordHint: "Wszystkie inne przeglądarki zostaną wylogowane.",
+    currentPassword: "Obecne hasło",
+    newPassword: "Nowe hasło",
+    passwordChanged: "Hasło jest zmienione.",
+  },
+  deletion: {
+    title: (name) => `Usuń ${name}`,
+    open: "Usuń",
+    question: (name) => `Usunąć ${name} na zawsze?`,
+    typeName: (name) => `Wpisz ${name}, aby potwierdzić`,
+    confirm: "Usuń na zawsze",
+    application:
+      "Usuwa z serwera kontenery, wolumeny, kopie, domeny i historię tej aplikacji. Tego nie da się cofnąć, więc najpierw pobierz kopię, jeśli dane mogą się przydać.",
+    database:
+      "Usuwa z serwera dane i wszystkie kopie tej bazy. Tego nie da się cofnąć, więc najpierw pobierz kopię, jeśli dane mogą się przydać. Wcześniej rozłącz jej aplikacje.",
   },
   overview: {
     allRunning: "Wszystko działa",
@@ -643,7 +659,8 @@ export const pl: Messages = {
     server_domain_missing: "Najpierw ustaw domenę serwera.",
     managed_variable: "Ten sekret pochodzi z połączonej bazy. Rozłącz bazę, aby go usunąć.",
     database_url_taken: "Ta aplikacja ma już DATABASE_URL. Najpierw go usuń.",
-    database_busy: "Baza jest przygotowywana lub przywracana. Spróbuj za chwilę.",
+    database_busy: "Baza jest przygotowywana, kopiowana lub przywracana. Spróbuj za chwilę.",
+    database_connected: "Najpierw rozłącz wszystkie aplikacje od tej bazy.",
     github_connected: "Ten serwer jest już połączony z GitHubem. Najpierw go rozłącz.",
     github_registration_expired:
       "To połączenie nie zaczęło się tutaj albo wygasło. Połącz ponownie.",

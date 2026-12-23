@@ -2,38 +2,56 @@
 
 **Wdrażaj aplikacje, nie infrastrukturę.**
 
+[![CI](https://github.com/mati9012/deply/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mati9012/deply/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mati9012/deply)](https://github.com/mati9012/deply/releases/latest)
+[![License](https://img.shields.io/github/license/mati9012/deply)](LICENSE)
+
 [English version](README.md)
 
-Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz repozytorium Git z Dockerfile, a Deply buduje obraz w izolacji, uruchamia kontener, czeka na health check i dopiero wtedy kieruje do niego ruch.
+Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz repozytorium GitHub z plikiem Dockerfile albo Compose. Deply buduje obraz w izolacji, uruchamia kontener, czeka na health check i dopiero wtedy kieruje do niego ruch. Wszystko działa na Twoim serwerze: jeden plik programu, PostgreSQL i rootless Docker.
 
-> Deply jest na wczesnym etapie. Rdzeń działa i jest sprawdzony e2e. Nie używaj go na produkcji.
+![Przegląd aplikacji i baz danych w panelu Deply](docs/images/overview.pl.png)
 
-## Co już działa
+[Instalacja](#instalacja) · [Możliwości](#możliwości) · [Zanim użyjesz na produkcji](#zanim-użyjesz-na-produkcji) · [Architektura](docs/architecture.pl.md) · [Bezpieczeństwo](SECURITY.pl.md)
 
-- Panel po polsku i angielsku, na komputer i telefon, wbudowany w plik serwera
-- Konto właściciela zakładane jednorazowym kodem, sesje i audit log
-- Projekty i aplikacje
-- Wdrożenia z publicznych i prywatnych repozytoriów GitHub z Dockerfile, wybranych z listy albo wklejonych jako link
-- Wdrażanie nowych commitów w około minutę po pushu, włączane osobno dla każdej aplikacji
-- Kilka usług z pliku Docker Compose: główna dostaje adres, wybrane własne, a pozostałe są w prywatnej sieci
-- Buildy w jednorazowym kontenerze BuildKit bez uprawnień, z limitem CPU, pamięci i czasu
+## Screeny
+
+| | |
+| --- | --- |
+| ![Działająca wersja obsługuje gości, dopóki nowa nie przejdzie health checku](docs/images/deployment.pl.png)<br>Działająca wersja obsługuje gości, dopóki nowa nie przejdzie health checku | ![Adres, aktywna wersja i zużycie aplikacji](docs/images/application.pl.png)<br>Adres, aktywna wersja i zużycie aplikacji |
+| ![Logi na żywo z ukrytymi sekretami](docs/images/logs.pl.png)<br>Logi na żywo z ukrytymi sekretami | ![Prywatna baza PostgreSQL i jej kopie](docs/images/database.pl.png)<br>Prywatna baza PostgreSQL i jej kopie |
+
+Screeny pokazują prawdziwy panel z przykładowymi danymi. Odtworzysz je poleceniem `npm --prefix apps/web run screenshots`.
+
+## Możliwości
+
+**Wdrażanie**
+
+- Publiczne i prywatne repozytoria GitHub, wybrane z listy albo wklejone jako link
+- Dockerfile albo kilka usług z pliku Docker Compose, w razie potrzeby z własnymi adresami
+- Nowe commity wdrażane w około minutę po pushu, włączane osobno dla każdej aplikacji
 - Przełączanie bez przerwy: wersja, która nie przejdzie health checku, nigdy nie dostaje ruchu
-- Historia wdrożeń, logi builda i zdarzenia na żywo przez WebSocket
-- Przywracanie wcześniejszej wersji bez builda, anulowanie wdrożenia
-- Zatrzymywanie, uruchamianie i restart aplikacji
-- Wgrywanie pliku `.env`; czyta go przeglądarka, a wartości zapisują się jako sekrety
-- Zmienne środowiskowe i zaszyfrowane sekrety, których nie da się odczytać z powrotem
-- Logi aplikacji na żywo z wyszukiwaniem i poziomami, z zamaskowanymi sekretami
-- Jedna domena serwera: każda nowa aplikacja dostaje własny adres HTTPS, na przykład `app.example.com`
-- Własne domeny ze sprawdzaniem DNS i automatycznymi certyfikatami HTTPS
-- Bazy PostgreSQL w prywatnych sieciach, z codziennymi szyfrowanymi kopiami i przywracaniem
-- Kopie danych aplikacji Compose na żądanie, z przywracaniem i pobieraniem
-- CPU i pamięć każdej aplikacji i bazy z ostatniej godziny oraz zużycie serwera
-- Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie
+- Przywracanie jednej z 3 poprzednich wersji bez builda i anulowanie wdrożenia
+- Obrazy z prywatnych rejestrów
 
-## Czego jeszcze nie ma
+**Działanie**
 
-Usuwanie aplikacji i baz danych oraz automatyczne kopie poza serwerem.
+- Jedna domena serwera daje każdej nowej aplikacji własny adres HTTPS, na przykład `app.example.com`
+- Własne domeny ze sprawdzaniem DNS i automatycznymi certyfikatami, a dla serwera bez domeny adres testowy
+- Zmienne środowiskowe, zaszyfrowane sekrety, których nie da się odczytać z powrotem, i wgrywanie pliku `.env`
+- Logi na żywo z wyszukiwaniem i poziomami, CPU i pamięć z ostatniej godziny
+- Bazy PostgreSQL w prywatnych sieciach, z codziennymi szyfrowanymi kopiami, przywracaniem i pobieraniem
+- Kopie danych aplikacji Compose na żądanie
+- Odtwarzanie aplikacji i przerwanych wdrożeń po restarcie oraz sprzątanie starych obrazów
+
+**Bezpieczeństwo**
+
+- Rootless Docker, buildy w jednorazowych kontenerach bez uprawnień, z limitem CPU, pamięci i czasu
+- Panel domyślnie prywatny; publiczny może być tylko z logowaniem dwuskładnikowym
+- Firewall, który odcina aplikacje od sieci prywatnych i metadanych chmury
+- Audit log i wydania sprawdzane względem procesu, który je zbudował
+
+Panel jest po polsku i angielsku i działa na telefonie.
 
 ## Instalacja
 
@@ -45,11 +63,34 @@ curl -fsSL https://github.com/mati9012/deply/releases/latest/download/install.sh
 
 Skrypt sprawdza, czy wydanie zbudowało to repozytorium na GitHubie, zakłada użytkownika `deply` bez uprawnień administratora, instaluje rootless Dockera, PostgreSQL i firewall, a potem uruchamia Deply. Na końcu wypisuje, jak otworzyć panel, i kod startowy. Panel jest dostępny tylko przez tunel SSH, dopóki nie upublicznisz go w panelu, co wymaga domeny serwera i logowania dwuskładnikowego. Jeśli aplikacje mają być publiczne, otwórz porty 80 i 443 w firewallu dostawcy.
 
-Aby zaktualizować Deply, uruchom to samo polecenie. Ustawienia i dane zostają, a przed zmianą baza zapisuje się do `/home/deply/.local/state/deply/before-update.sql`. Nowy kod startowy:
+Aby zaktualizować Deply, uruchom to samo polecenie. Ustawienia i dane zostają, a przed zmianą baza Deply zapisuje się do `/home/deply/.local/state/deply/before-update.sql`.
+
+Te polecenia działają na serwerze jako użytkownik `deply`. Wstaw wybrane w miejsce `setup`:
 
 ```bash
 sudo -iu deply bash -c 'set -a; . ~/deply/.env; ~/.local/bin/deply setup'
 ```
+
+| Polecenie | Do czego służy |
+| --- | --- |
+| `setup` | Nowy kod startowy dla serwera bez właściciela |
+| `reset-password` | Nowe hasło, gdy nie pamiętasz swojego |
+| `reset-two-factor` | Wyłącza logowanie dwuskładnikowe po zgubieniu telefonu i ukrywa panel |
+
+## Zanim użyjesz na produkcji
+
+Deply to młody projekt z jednym opiekunem, więc przygotuj się na dzień, w którym coś zawiedzie:
+
+- **Trzymaj kopię danych poza serwerem.** Kopie zapasowe zostają na tym samym serwerze i Deply nigdzie ich nie wysyła. Pobierz potrzebne z panelu albo kopiuj sam te pliki:
+  - `/home/deply/.local/state/deply/secret.key`, bez którego nie otworzysz sekretów ani kopii
+  - `/home/deply/.local/state/deply/backups`
+  - zrzut bazy Deply, na przykład ten sprzed aktualizacji
+- **Włącz logowanie dwuskładnikowe** na swoim koncie, nawet jeśli panel zostaje prywatny.
+- **Wdrażaj tylko repozytoria, którym ufasz.** Plik Compose może poprosić o pełną kontrolę nad serwerem, a Deply ją da.
+- **Ukryj niedokończone aplikacje.** Przy ustawionej domenie serwera nowe aplikacje są publiczne od razu po wdrożeniu.
+- **Obserwuj aplikacje z zewnątrz.** Deply pokazuje ich stan w panelu, ale nie wysyła alarmów, więc skieruj na ich adresy zewnętrzny monitoring.
+
+Deply działa na jednym serwerze i ma jedno konto właściciela. Nie ma zespołów, automatycznych kopii poza serwerem ani alarmów. Wszystkie znane ograniczenia są w opisie [bezpieczeństwa](SECURITY.pl.md#znane-ograniczenia).
 
 ## Uruchomienie lokalne
 

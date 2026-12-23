@@ -3,6 +3,7 @@ mod backups;
 mod compose;
 mod control;
 mod databases;
+mod deletion;
 mod deployments;
 mod domains;
 mod environment;

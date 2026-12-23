@@ -2,38 +2,56 @@
 
 **Deploy your apps. Not your infrastructure.**
 
+[![CI](https://github.com/mati9012/deply/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mati9012/deply/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mati9012/deply)](https://github.com/mati9012/deply/releases/latest)
+[![License](https://img.shields.io/github/license/mati9012/deply)](LICENSE)
+
 [Polska wersja](README.pl.md)
 
-Deply is a self-hosted deployment platform for your own VPS. Point it at a Git repository with a Dockerfile and it builds the image in a sandbox, starts the container, waits for its health check and only then sends it traffic.
+Deply is a self-hosted deployment platform for your own VPS. Point it at a GitHub repository with a Dockerfile or a Compose file. It builds the image in a sandbox, starts the container, waits for its health check and only then sends it traffic. Everything runs on your server: one binary, PostgreSQL and rootless Docker.
 
-> Deply is in early development. The core works and is tested end to end. Do not run it in production.
+![Overview of applications and databases in the Deply panel](docs/images/overview.en.png)
 
-## What works today
+[Install](#install) · [Features](#features) · [Before production](#before-production) · [API](#api) · [Architecture](docs/architecture.md) · [Security](SECURITY.md)
 
-- Web panel in English and Polish, for desktop and phone, embedded in the server binary
-- Owner account created with a one-time code, sessions and an audit log
-- Projects and applications
-- Deployments from public and private GitHub repositories with a Dockerfile, picked from a list or pasted as a link
-- Deployment of new commits within about a minute after a push, switched on per application
-- Several services from a Docker Compose file: the main one gets the address, chosen ones get their own, the others stay on a private network
-- Builds in a disposable, unprivileged BuildKit container with CPU, memory and time limits
+## Screenshots
+
+| | |
+| --- | --- |
+| ![The live version serves visitors until the new one passes its health check](docs/images/deployment.en.png)<br>The live version serves visitors until the new one passes its health check | ![Address, live version and usage of an application](docs/images/application.en.png)<br>Address, live version and usage of an application |
+| ![Live logs with secrets masked](docs/images/logs.en.png)<br>Live logs with secrets masked | ![A private PostgreSQL database and its backups](docs/images/database.en.png)<br>A private PostgreSQL database and its backups |
+
+The screenshots show the real panel with sample data. `npm --prefix apps/web run screenshots` makes them again.
+
+## Features
+
+**Deploying**
+
+- Public and private GitHub repositories, picked from a list or pasted as a link
+- A Dockerfile, or several services from a Docker Compose file, with their own addresses if you want them
+- New commits deployed within about a minute after a push, switched on per application
 - Zero-downtime switching: a version that fails its health check never receives traffic
-- Deployment history, build logs and live events over WebSocket
-- Restoring an earlier version without a build, cancelling a deployment
-- Stopping, starting and restarting applications
-- Uploading a `.env` file; it is read in the browser and saved as secrets
-- Environment variables and encrypted secrets that cannot be read back
-- Live application logs with search and levels, secrets masked
-- One domain for the server: every new application gets its own HTTPS address, such as `app.example.com`
-- Your own domains with DNS checks and automatic HTTPS certificates
-- PostgreSQL databases on private networks, with encrypted daily backups and restoring
-- Backups of Compose application data on demand, with restoring and downloading
-- CPU and memory of each application and database over the last hour, and the usage of the server
-- Recovery of applications and interrupted deployments after a restart
+- Restoring one of the 3 previous versions without a build, and cancelling a deployment
+- Images from private registries
 
-## Not built yet
+**Running**
 
-Deleting applications and databases, and automatic backups outside the server.
+- One domain for the server gives every new application its own HTTPS address, such as `app.example.com`
+- Your own domains with DNS checks and automatic certificates, and a test address for a server without a domain
+- Environment variables, encrypted secrets that cannot be read back, and uploading a `.env` file
+- Live logs with search and levels, CPU and memory over the last hour
+- PostgreSQL databases on private networks, with encrypted daily backups, restoring and downloading
+- Backups of the data of Compose applications on demand
+- Recovery of applications and interrupted deployments after a restart, and cleanup of old images
+
+**Security**
+
+- Rootless Docker, builds in disposable unprivileged containers with CPU, memory and time limits
+- A panel that is private by default and can be public only with two-factor login
+- A firewall that keeps applications away from private networks and cloud metadata
+- An audit log, and releases verified against the workflow that built them
+
+The panel is in English and Polish and works on a phone.
 
 ## Install
 
@@ -45,11 +63,34 @@ curl -fsSL https://github.com/mati9012/deply/releases/latest/download/install.sh
 
 The script checks that the release was built by this repository on GitHub, creates a user `deply` without administrator rights, installs rootless Docker, PostgreSQL and the firewall, and starts Deply. At the end it prints how to open the panel and a setup code. The panel is reachable only through an SSH tunnel until you make it public in the panel, which needs a server domain and two-factor login. Open ports 80 and 443 in the firewall of your provider if you want public applications.
 
-Run the same command to update. Settings and data stay, and the database is saved to `/home/deply/.local/state/deply/before-update.sql` first. For a new setup code:
+Run the same command to update. Settings and data stay, and the database of Deply is saved to `/home/deply/.local/state/deply/before-update.sql` first.
+
+These commands run on the server as the user `deply`. Put one of them in place of `setup`:
 
 ```bash
 sudo -iu deply bash -c 'set -a; . ~/deply/.env; ~/.local/bin/deply setup'
 ```
+
+| Command | Purpose |
+| --- | --- |
+| `setup` | A new setup code for a server without an owner |
+| `reset-password` | A new password when you forgot yours |
+| `reset-two-factor` | Turns off two-factor login when you lost your phone, and makes the panel private |
+
+## Before production
+
+Deply is young and has one maintainer, so plan for the day something goes wrong:
+
+- **Copy your data off the server.** Backups stay on the same server and Deply does not send them anywhere. Download the ones you need from the panel, or copy these files yourself:
+  - `/home/deply/.local/state/deply/secret.key`, without which secrets and backups cannot be opened
+  - `/home/deply/.local/state/deply/backups`
+  - a dump of the database of Deply, such as the one made before an update
+- **Turn on two-factor login** in your account, even if the panel stays private.
+- **Deploy only repositories you trust.** A Compose file may ask for full control of the server, and Deply grants it.
+- **Hide unfinished applications.** With a server domain, new applications are public as soon as they are deployed.
+- **Watch your applications from outside.** Deply shows their state in the panel but does not send alerts, so point an uptime monitor at their addresses.
+
+Deply runs on one server with one owner account. It has no teams, no automatic backups outside the server and no alerts. [Security](SECURITY.md#known-limits) lists every known limit.
 
 ## Run it locally
 
@@ -99,11 +140,12 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | POST | `/api/v1/auth/logout` | Sign out |
 | GET | `/api/v1/auth/session` | Current session |
 | POST | `/api/v1/auth/two-factor` | Start two-factor login; `/confirm` turns it on, `/disable` turns it off |
+| PUT | `/api/v1/auth/password` | Change the password and sign out other sessions |
 | PUT | `/api/v1/server/panel` | Make the panel public or private |
 | GET, POST | `/api/v1/projects` | List and create projects |
 | GET, POST | `/api/v1/projects/{id}/apps` | List and create applications |
 | GET | `/api/v1/apps` | All applications with status, usage and latest deployment |
-| GET, PUT | `/api/v1/apps/{id}` | Application details and settings |
+| GET, PUT, DELETE | `/api/v1/apps/{id}` | Application details and settings; DELETE removes it with its data and backups, and its project if nothing is left in it |
 | PUT | `/api/v1/apps/{id}/deploy-on-push` | Switch deploying on push |
 | GET | `/api/v1/apps/{id}/status` | Container state, start time and restarts |
 | GET | `/api/v1/apps/{id}/metrics` | CPU and memory over the last hour |
@@ -119,7 +161,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | PUT | `/api/v1/apps/{id}/visibility` | Publish the application under the server domain or hide it |
 | POST | `/api/v1/projects/{id}/databases` | Create a PostgreSQL database |
 | GET | `/api/v1/databases` | Every database with status and usage |
-| GET | `/api/v1/databases/{id}` | Size, connected applications and backups |
+| GET, DELETE | `/api/v1/databases/{id}` | Size, connected applications and backups; DELETE removes a database no application uses, with its backups |
 | PUT, DELETE | `/api/v1/databases/{id}/apps/{application_id}` | Connect or disconnect an application |
 | POST | `/api/v1/databases/{id}/backups` | Back up now |
 | POST | `/api/v1/databases/{id}/backups/{backup_id}/restore` | Restore a backup |

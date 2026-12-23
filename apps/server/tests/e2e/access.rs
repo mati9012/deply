@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use deply::{issue_setup_code, reset_two_factor, serve};
+use deply::{issue_setup_code, reset_password, reset_two_factor, serve};
 use reqwest::{Method, StatusCode, header};
 use ring::hmac;
 use serde_json::{Value, json};
@@ -17,6 +17,7 @@ use crate::harness::{
 
 const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
+const PASSWORD: &str = "/api/v1/auth/password";
 const SESSION: &str = "/api/v1/auth/session";
 const PROJECTS: &str = "/api/v1/projects";
 const TWO_FACTOR: &str = "/api/v1/auth/two-factor";
@@ -396,5 +397,91 @@ async fn a_stolen_password_is_not_enough_with_two_factor_login() -> Result<()> {
     let signed_out = status(&stack, Method::GET, SESSION, &[("cookie", &cookie)], None).await?;
     assert_eq!(signed_out, StatusCode::UNAUTHORIZED);
     assert_eq!(error(&stack, LOGIN, None, &only_password).await?, "");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_password_signs_everyone_else_out() -> Result<()> {
+    const NEW_PASSWORD: &str = "an even better horse staple";
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let change = |current: &str, new: &str| json!({ "password": current, "new_password": new });
+    let put = async |cookie: &str, body: Value| -> Result<StatusCode> {
+        let headers = [("cookie", cookie)];
+        status(&stack, Method::PUT, PASSWORD, &headers, Some(&body)).await
+    };
+    let login = credentials(OWNER_PASSWORD);
+    let other = stack.send(Method::POST, LOGIN, &[], Some(&login)).await?;
+    let other = session_cookie(&other)?;
+
+    let valid = change(OWNER_PASSWORD, NEW_PASSWORD);
+    assert_eq!(put("", valid.clone()).await?, StatusCode::UNAUTHORIZED);
+    let guess = change(WRONG_PASSWORD, NEW_PASSWORD);
+    assert_eq!(put(&other, guess).await?, StatusCode::FORBIDDEN);
+    let short = change(OWNER_PASSWORD, "short");
+    assert_eq!(
+        put(&owner.cookie, short).await?,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(put(&owner.cookie, valid).await?, StatusCode::NO_CONTENT);
+    let session = async |cookie: &str| {
+        status(&stack, Method::GET, SESSION, &[("cookie", cookie)], None).await
+    };
+    assert_eq!(session(&owner.cookie).await?, StatusCode::OK);
+    assert_eq!(session(&other).await?, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        error(&stack, LOGIN, None, &login).await?,
+        "invalid_credentials"
+    );
+    assert_eq!(
+        error(&stack, LOGIN, None, &credentials(NEW_PASSWORD)).await?,
+        ""
+    );
+
+    let mut output = Vec::new();
+    reset_password(stack.config()?, &mut output).await?;
+    assert_eq!(session(&owner.cookie).await?, StatusCode::UNAUTHORIZED);
+    let output = String::from_utf8(output)?;
+    assert!(output.contains(OWNER_EMAIL));
+    let issued = output.lines().last().context("no password")?;
+    let old = credentials(NEW_PASSWORD);
+    assert_eq!(
+        error(&stack, LOGIN, None, &old).await?,
+        "invalid_credentials"
+    );
+    assert_eq!(error(&stack, LOGIN, None, &credentials(issued)).await?, "");
+    let audit = stack.query("SELECT audit_logs::text FROM audit_logs")?;
+    assert!(audit.contains("auth.password_reset"));
+    assert!(!audit.contains(issued) && !audit.contains(NEW_PASSWORD));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stolen_session_and_password_cannot_change_the_password() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let password = json!({ "password": OWNER_PASSWORD });
+    let secret = text(&owner.create(TWO_FACTOR, &password).await?, "secret")?;
+    let code = json!({ "code": code_after(&secret, 0)? });
+    assert_eq!(
+        owner
+            .call(Method::POST, CONFIRM, Some(&code))
+            .await?
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let change = async |code: Option<&str>| -> Result<StatusCode> {
+        let body = json!({
+            "password": OWNER_PASSWORD, "new_password": "an even better horse staple", "code": code
+        });
+        Ok(owner
+            .call(Method::PUT, PASSWORD, Some(&body))
+            .await?
+            .status())
+    };
+    assert_eq!(change(None).await?, StatusCode::UNAUTHORIZED);
+    assert_eq!(change(Some("00000")).await?, StatusCode::FORBIDDEN);
+    let code = code_after(&secret, 1)?;
+    assert_eq!(change(Some(&code)).await?, StatusCode::NO_CONTENT);
     Ok(())
 }

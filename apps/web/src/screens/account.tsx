@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { type Session, post } from "../api";
+import { type Session, post, put } from "../api";
 import { CodeInput } from "../components/code-input";
 import { ErrorNotice, Field } from "../components/ui";
 import { useMessages } from "../language";
@@ -38,14 +38,82 @@ export function Account({ session, onChange }: AccountProps) {
         {!session.has_two_factor && !enrollment && <Enroll onEnrolled={setEnrollment} />}
         {enrollment && <Confirm enrollment={enrollment} onConfirmed={() => finish(true)} />}
       </section>
+      <PasswordChange hasTwoFactor={session.has_two_factor} />
     </>
   );
 }
 
-function PasswordInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function PasswordChange({ hasTwoFactor }: { hasTwoFactor: boolean }) {
+  const messages = useMessages();
+  const { account } = messages;
+  const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [isSaved, setSaved] = useState(false);
+  const { isBusy, error, run } = useAction();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setSaved(false);
+    run(async () => {
+      await put("/auth/password", {
+        password,
+        new_password: newPassword,
+        code: hasTwoFactor ? code : null,
+      });
+      setPassword("");
+      setNewPassword("");
+      setCode("");
+      setSaved(true);
+    });
+  };
+  return (
+    <section className="card domain" aria-label={account.changePassword}>
+      <div>
+        <h2>{account.changePassword}</h2>
+        <p className="muted">{account.changePasswordHint}</p>
+      </div>
+      <form className="stack" onSubmit={submit}>
+        <PasswordInput label={account.currentPassword} value={password} onChange={setPassword} />
+        <Field label={account.newPassword} hint={messages.setup.passwordHint}>
+          <input
+            required
+            type="password"
+            name="new-password"
+            minLength={12}
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+          />
+        </Field>
+        {hasTwoFactor && <CodeInput value={code} onChange={setCode} />}
+        {error && <ErrorNotice error={error} />}
+        {isSaved && (
+          <p className="notice" role="status">
+            {account.passwordChanged}
+          </p>
+        )}
+        <div className="actions">
+          <button type="submit" className="button button-primary" disabled={isBusy}>
+            {account.changePassword}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function PasswordInput({
+  label,
+  value,
+  onChange,
+}: {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
   const messages = useMessages();
   return (
-    <Field label={messages.welcome.password}>
+    <Field label={label ?? messages.welcome.password}>
       <input
         required
         type="password"
