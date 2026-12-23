@@ -268,6 +268,15 @@ impl From<ControlError> for ApiError {
     }
 }
 
+impl From<EnvironmentError> for ApiError {
+    fn from(error: EnvironmentError) -> Self {
+        match error {
+            EnvironmentError::Database(error) => error.into(),
+            EnvironmentError::Sealing(error) => error.into(),
+        }
+    }
+}
+
 impl From<GitHubConnectionError> for ApiError {
     fn from(error: GitHubConnectionError) -> Self {
         match error {

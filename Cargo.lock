@@ -704,6 +704,7 @@ name = "deply-runtime"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bollard",
  "bytes",
  "deply-compose",
@@ -711,6 +712,7 @@ dependencies = [
  "futures-util",
  "hex",
  "serde",
+ "serde_json",
  "sha2",
  "sysinfo",
  "tar",

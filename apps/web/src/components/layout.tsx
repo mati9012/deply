@@ -10,6 +10,7 @@ import { ErrorNotice, Logo } from "./ui";
 const SERVER_REFRESH_MS = 10_000;
 
 const ICONS = {
+  registries: "M2.5 5h13v10.5h-13zM2.5 5l2-2.5h9l2 2.5M7 8.5h4",
   overview: "M2.5 2.5h5v6h-5zM10.5 2.5h5v3h-5zM10.5 8.5h5v7h-5zM2.5 11.5h5v4h-5z",
   applications: "M9 2l6 3.5v7L9 16l-6-3.5v-7zM3 5.5L9 9l6-3.5M9 9v7",
   deployments: "M9 15V3M4.5 7.5L9 3l4.5 4.5",
@@ -66,6 +67,9 @@ export function Layout({ session, onSignedOut }: { session: Session; onSignedOut
             </NavigationItem>
             <NavigationItem to="/github" icon={ICONS.github}>
               GitHub
+            </NavigationItem>
+            <NavigationItem to="/registries" icon={ICONS.registries}>
+              {messages.nav.registries}
             </NavigationItem>
           </nav>
           <ServerCard />

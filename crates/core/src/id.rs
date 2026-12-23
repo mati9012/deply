@@ -33,5 +33,6 @@ identifiers!(
     DomainId,
     JobId,
     ProjectId,
+    RegistryId,
     UserId
 );

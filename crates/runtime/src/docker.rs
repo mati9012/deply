@@ -37,7 +37,9 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy};
 use crate::{
     ApplicationContainer, ApplicationLogLine, BuildSource, ContainerRuntime, ContainerState,
     ContainerStatus, ContainerUsage, LogStream, PlacedFile, RepositoryFile, RuntimeConfig,
-    RuntimeError, ServiceContainer, ServiceStatus, StackService, lines::readable_line,
+    RuntimeError, ServiceContainer, ServiceStatus, StackService,
+    lines::readable_line,
+    registries::{RegistryLogin, credentials_for},
     secrets::HiddenValues,
 };
 
@@ -339,8 +341,9 @@ impl ContainerRuntime for DockerRuntime {
         source: &BuildSource,
         build: &Build,
         tag: &str,
+        logins: &[RegistryLogin],
     ) -> Result<String, Failure> {
-        build::image(self, source, build, tag).await
+        build::image(self, source, build, tag, logins).await
     }
 
     async fn read_first_file(
@@ -361,8 +364,13 @@ impl ContainerRuntime for DockerRuntime {
             .await
     }
 
-    async fn pull_image(&self, reference: &str) -> Result<String, Failure> {
-        self.pull(reference).await
+    async fn pull_image(
+        &self,
+        reference: &str,
+        logins: &[RegistryLogin],
+    ) -> Result<String, Failure> {
+        self.pull(reference, credentials_for(logins, reference))
+            .await
     }
 
     async fn declared_volumes(&self, image_id: &str) -> Result<Vec<String>, RuntimeError> {

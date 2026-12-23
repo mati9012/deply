@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
 bollard.workspace = true
 bytes.workspace = true
 deply-compose.workspace = true
@@ -19,6 +20,7 @@ deply-core.workspace = true
 futures-util.workspace = true
 hex.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sysinfo.workspace = true
 tar.workspace = true

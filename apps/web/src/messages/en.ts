@@ -18,7 +18,14 @@ export const en = {
   mainNavigation: "Main",
   notFoundTitle: "This page does not exist",
   backToOverview: "Back to overview",
-  nav: { overview: "Overview", applications: "Applications", deployments: "Deployments", databases: "Databases", domains: "Domains" },
+  nav: {
+    overview: "Overview",
+    applications: "Applications",
+    deployments: "Deployments",
+    databases: "Databases",
+    domains: "Domains",
+    registries: "Registries",
+  },
   server: {
     cpu: "CPU",
     memory: "Memory",
@@ -229,6 +236,19 @@ export const en = {
     stepHealth: (path: string) => `Wait until ${path} responds`,
     stepOpen: (hostname: string) => `Open it at ${hostname}`,
     deploy: "Deploy",
+  },
+  registries: {
+    title: "Registries",
+    description: "Logins for private images used in Compose files and Dockerfiles.",
+    saved: "Saved logins",
+    add: "Add a login",
+    host: "Registry address",
+    username: "User name",
+    password: "Password or token",
+    hint: "Use a token that can only read images. It is encrypted on your server and cannot be shown again. Saving the same address replaces the login. For Docker Hub enter docker.io.",
+    save: "Save login",
+    remove: "Remove",
+    removeNamed: (host: string) => `Remove ${host}`,
   },
   github: {
     description: "Lets Deply read the repositories you choose, including private ones.",
@@ -533,7 +553,7 @@ export const en = {
     },
     image_unavailable: {
       title: "An image could not be downloaded.",
-      hint: "Check the name and tag in the Compose file. Images must be public.",
+      hint: "Check the name and tag in the Compose file. For a private image add a login in Registries.",
     },
     service_failed: {
       title: "One of the services did not start.",

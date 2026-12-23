@@ -138,6 +138,8 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET, POST, DELETE | `/api/v1/github` | The GitHub connection: show, finish, remove |
 | POST | `/api/v1/github/registration` | Start connecting GitHub |
 | GET | `/api/v1/github/repositories` | Repositories Deply can read |
+| GET, PUT | `/api/v1/registries` | List and save logins to private image registries |
+| DELETE | `/api/v1/registries/{id}` | Remove a login |
 | GET | `/api/v1/apps/{id}/services` | State of each service of a Compose file |
 | GET | `/api/v1/server` | CPU, memory and disk of the server |
 | GET | `/api/v1/ws` | Live events over WebSocket |

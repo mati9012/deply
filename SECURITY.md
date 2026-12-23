@@ -21,6 +21,7 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | CSRF and DNS rebinding | `Origin`, `Sec-Fetch-Site` and `Host` checks on requests |
 | Server-side request forgery | Repositories are `owner/name` on github.com only. Redirects are never followed. |
 | Access to private repositories | A private GitHub App of the owner with read-only access to chosen repositories. Its key is encrypted like application secrets. Each build gets a token for one repository, sent only to github.com, hidden in the log and revoked after the build. |
+| Theft of registry passwords | Encrypted like application secrets and never returned by the API. Each goes only to its own registry, and `RUN` steps of a build cannot see them. |
 | Forged GitHub connection | A random one-time value, valid for an hour, ties the answer from GitHub to a request made in the panel |
 | Mistakes in a Compose file | The owner decides what the file may do, so this is not a boundary: see the limits below. Without extra settings a service gets a small list of capabilities and `no-new-privileges`. Paths cannot leave the repository, ports are not published, and the log names every service that gets full control of the server. The proxy is not on the network with the service names, so a service cannot take over traffic of another application by its name. |
 | Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, at most 2 CPUs, 1024 processes and 15 minutes |
@@ -47,6 +48,7 @@ The end-to-end tests check most of these by trying to break them.
 - With a server domain, new applications are on the internet as soon as they are deployed, and certificates make their names public. Hide an application that has no login or an unfinished setup screen before deploying it.
 - A Compose file can ask for the Docker socket, `privileged`, server directories or the host network, and Deply grants them. Such a service can read the data and secrets of every application and of Deply. Whoever can push to the deployed branch can therefore take over the user that runs Docker. Deploy only repositories you trust.
 - Images may come from any registry, so a Compose file can make Docker call addresses in your network.
+- A Dockerfile of any application can start from every private image that the saved registry logins can read.
 - Values of `configs` and `secrets` are written into the container and stay there until it is removed.
 - Volumes of a Compose file are backed up only on demand, have no size limit and stay on the server after the service is removed.
 - A Dockerfile can read the token of its own repository during the build. The token reads only that repository. After a cancelled build it is not revoked and expires within an hour.

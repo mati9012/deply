@@ -597,7 +597,7 @@ pub fn is_rootless() -> Result<bool> {
     Ok(docker(&["info", "--format", "{{.SecurityOptions}}"])?.contains("name=rootless"))
 }
 
-fn docker_socket() -> Result<PathBuf> {
+pub fn docker_socket() -> Result<PathBuf> {
     let host = std::env::var("DOCKER_HOST").or_else(|_| {
         docker(&[
             "context",

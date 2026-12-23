@@ -21,6 +21,7 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | CSRF i DNS rebinding | Sprawdzanie nagłówków `Origin`, `Sec-Fetch-Site` i `Host` |
 | SSRF | Repozytoria tylko w postaci `owner/name` na github.com. Przekierowania nie są śledzone. |
 | Dostęp do prywatnych repozytoriów | Prywatna GitHub App właściciela z samym odczytem wybranych repozytoriów. Jej klucz jest szyfrowany tak jak sekrety aplikacji. Każdy build dostaje token do jednego repozytorium, wysyłany tylko do github.com, ukryty w logu i unieważniany po buildzie. |
+| Kradzież haseł do rejestrów | Szyfrowane jak sekrety aplikacji, API nigdy ich nie zwraca. Każde trafia tylko do swojego rejestru, a kroki `RUN` w buildzie ich nie widzą. |
 | Podrobione połączenie z GitHubem | Losowa jednorazowa wartość, ważna godzinę, wiąże odpowiedź GitHuba z żądaniem z panelu |
 | Błędy w pliku Compose | O tym, co wolno plikowi, decyduje właściciel, więc nie jest to granica: patrz ograniczenia niżej. Bez dodatkowych ustawień usługa dostaje krótką listę uprawnień i `no-new-privileges`. Ścieżki nie wychodzą poza repozytorium, porty nie są publikowane, a log wymienia każdą usługę, która dostaje pełną kontrolę nad serwerem. Proxy nie jest w sieci z nazwami usług, więc usługa nie przejmie ruchu innej aplikacji samą nazwą. |
 | Wrogi Dockerfile | Jednorazowy rootless BuildKit w osobnej sieci, bez socketu Dockera, ścieżek hosta i sekretów serwera, z limitem 2 GB pamięci, najwyżej 2 CPU, 1024 procesów i 15 minut |
@@ -47,6 +48,7 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Przy ustawionej domenie serwera nowe aplikacje są w internecie od razu po wdrożeniu, a certyfikaty ujawniają ich nazwy. Aplikację bez logowania albo z niedokończoną instalacją ukryj przed wdrożeniem.
 - Plik Compose może poprosić o socket Dockera, `privileged`, katalogi serwera albo sieć hosta, a Deply je da. Taka usługa odczyta dane i sekrety każdej aplikacji i samego Deply. Kto może wypchnąć zmiany na wdrażaną gałąź, może więc przejąć użytkownika, na którym działa Docker. Wdrażaj tylko repozytoria, którym ufasz.
 - Obrazy mogą pochodzić z dowolnego rejestru, więc plik Compose może skłonić Dockera do łączenia się z adresami w Twojej sieci.
+- Dockerfile każdej aplikacji może zacząć się od dowolnego prywatnego obrazu, który da się odczytać zapisanymi danymi logowania.
 - Wartości z `configs` i `secrets` są zapisywane w kontenerze i zostają w nim do jego usunięcia.
 - Kopie wolumenów z pliku Compose powstają tylko na żądanie. Wolumeny nie mają limitu rozmiaru i zostają na serwerze po usunięciu usługi.
 - Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.

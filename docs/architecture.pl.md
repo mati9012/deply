@@ -85,6 +85,10 @@ Przy każdym buildzie Deply pyta, czy aplikacja widzi repozytorium. Jeśli tak, 
 
 Wdrażanie po pushu też nie wymaga adresu: Deply co minutę pyta o najnowszy commit na gałęzi i wdraża go, jeśli go jeszcze nie widziało. Przywrócenie starszej wersji nie jest cofane, nieudany commit nie jest ponawiany, a zatrzymana aplikacja czeka na uruchomienie. Każde prywatne repozytorium zużywa około 180 zapytań na godzinę z 5000, na które pozwala GitHub, więc można śledzić około 25.
 
+## Prywatne obrazy
+
+Właściciel zapisuje dane logowania do każdego rejestru na ekranie rejestrów. Hasło jest szyfrowane kluczem serwera i związane z adresem rejestru, a API nigdy go nie zwraca. Docker dostaje dane logowania tylko wtedy, gdy obraz pochodzi dokładnie z tego adresu. Buildy dostają wszystkie przez `DOCKER_AUTH_CONFIG`, żeby Dockerfile mógł zaczynać się `FROM` od prywatnego obrazu; BuildKit nie przekazuje ich do kroków `RUN`. Dane, które wygasają po kilku godzinach, jak w Amazon ECR, trzeba zapisywać ponownie.
+
 ## Panel
 
 Panel działa pod tym samym adresem co API, z polityką dopuszczającą tylko własne skrypty, style i czcionki. Niczego nie wczytuje z innych serwerów. Ekran zakładania konta to osobny adres wypisywany przez `deply setup`, więc żadna publiczna trasa nie zdradza, czy serwer ma już właściciela.

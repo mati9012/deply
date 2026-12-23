@@ -13,7 +13,10 @@ use futures_util::{Stream, StreamExt, TryStreamExt, stream};
 use tokio::{sync::mpsc, time::timeout};
 
 use super::{BYTES_PER_MEGABYTE, DockerRuntime, optional};
-use crate::{BuildSource, RepositoryFile, RuntimeError, lines::LineBuffer, secrets::HiddenValues};
+use crate::{
+    BuildSource, RegistryLogin, RepositoryFile, RuntimeError, lines::LineBuffer,
+    registries::client_configuration, secrets::HiddenValues,
+};
 
 pub const BUILDKIT_IMAGE: &str = "moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585";
 const BUILD_TIMEOUT: Duration = Duration::from_mins(15);
@@ -28,6 +31,7 @@ const MAX_EXPORT_BYTES: usize = 128 * 1024 * 1024;
 const EXPORT_FILES: &str = include_str!("export-files.sh");
 const READ_FIRST_FILE: &str = include_str!("read-first-file.sh");
 const TOKEN_VARIABLE: &str = "DEPLY_REPOSITORY_TOKEN";
+const REGISTRIES_VARIABLE: &str = "DOCKER_AUTH_CONFIG";
 
 type ImageChunk = Result<Bytes, io::Error>;
 
@@ -36,6 +40,7 @@ pub async fn image(
     source: &BuildSource,
     build: &Build,
     tag: &str,
+    logins: &[RegistryLogin],
 ) -> Result<String, Failure> {
     let tag = format!("{}/{}:{tag}", runtime.instance, source.deployment_id);
     let mut command = vec!["buildctl-daemonless.sh".to_owned()];
@@ -54,7 +59,7 @@ pub async fn image(
         command.push(format!("--opt=build-arg:{name}={value}"));
     }
     let load = |chunks| load_image(runtime, chunks);
-    let (result, loaded) = run(runtime, source, command, load).await?;
+    let (result, loaded) = run(runtime, source, command, logins, load).await?;
     result?;
     loaded?;
     image_id(runtime, &tag, source.deployment_id).await
@@ -72,7 +77,7 @@ pub async fn first_file(
         paths.join(" "),
     ];
     command.extend(build_command(source, ""));
-    let (result, contents) = run(runtime, source, command, collect_file).await?;
+    let (result, contents) = run(runtime, source, command, &[], collect_file).await?;
     result?;
     let contents = contents?;
     let Some((name, text)) = contents.split_once('\n') else {
@@ -103,7 +108,7 @@ pub async fn exported_files(
         paths.join("\n"),
     ];
     command.extend(build_command(source, ""));
-    let (result, exported) = run(runtime, source, command, collect).await?;
+    let (result, exported) = run(runtime, source, command, &[], collect).await?;
     result?;
     let exported = exported?;
     if exported.len() > MAX_EXPORT_BYTES {
@@ -134,13 +139,16 @@ async fn run<T, F: Future<Output = Result<T, RuntimeError>>>(
     runtime: &DockerRuntime,
     source: &BuildSource,
     command: Vec<String>,
+    logins: &[RegistryLogin],
     consume: impl FnOnce(mpsc::Receiver<ImageChunk>) -> F,
 ) -> Result<(Result<(), Failure>, Result<T, RuntimeError>), Failure> {
     let container = runtime.build_container(source.deployment_id);
-    let body = sandbox(runtime, source, command);
+    let body = sandbox(runtime, source, command, logins);
     let result = timeout(
         BUILD_TIMEOUT,
-        runtime.within_disk_space(run_sandbox(runtime, &container, body, source, consume)),
+        runtime.within_disk_space(run_sandbox(
+            runtime, &container, body, source, logins, consume,
+        )),
     )
     .await
     .unwrap_or_else(|_| {
@@ -158,6 +166,7 @@ async fn run_sandbox<T, F: Future<Output = Result<T, RuntimeError>>>(
     container: &str,
     body: ContainerCreateBody,
     source: &BuildSource,
+    logins: &[RegistryLogin],
     consume: impl FnOnce(mpsc::Receiver<ImageChunk>) -> F,
 ) -> Result<(Result<(), Failure>, Result<T, RuntimeError>), Failure> {
     runtime.remove(container).await?;
@@ -183,6 +192,7 @@ async fn run_sandbox<T, F: Future<Output = Result<T, RuntimeError>>>(
         .access_token
         .iter()
         .chain(&source.secrets)
+        .chain(logins.iter().map(|login| &login.password))
         .map(String::as_str);
     let (forwarded, consumed) = tokio::join!(
         forward_output(
@@ -225,14 +235,18 @@ fn sandbox(
     runtime: &DockerRuntime,
     source: &BuildSource,
     command: Vec<String>,
+    logins: &[RegistryLogin],
 ) -> ContainerCreateBody {
+    let token = source
+        .access_token
+        .as_ref()
+        .map(|token| format!("{TOKEN_VARIABLE}={token}"));
+    let registries = (!logins.is_empty())
+        .then(|| format!("{REGISTRIES_VARIABLE}={}", client_configuration(logins)));
     ContainerCreateBody {
         image: Some(BUILDKIT_IMAGE.to_owned()),
         entrypoint: Some(command),
-        env: source
-            .access_token
-            .as_ref()
-            .map(|token| vec![format!("{TOKEN_VARIABLE}={token}")]),
+        env: Some(token.into_iter().chain(registries).collect()),
         labels: Some(runtime.deployment_labels("build", source.deployment_id)),
         attach_stdout: Some(true),
         attach_stderr: Some(true),
