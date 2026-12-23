@@ -37,7 +37,7 @@ After=docker.service
 StartLimitIntervalSec=0
 
 [Service]
-EnvironmentFile="$PWD/.env"
+EnvironmentFile=$PWD/.env
 ExecStart="$INSTALLED" server
 Restart=always
 RestartSec=5
