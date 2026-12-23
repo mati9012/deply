@@ -61,6 +61,12 @@ pub struct VisibilityRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DeployOnPushRequest {
+    is_enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SettingsRequest {
     repository: RepositoryName,
     branch: BranchName,
@@ -276,6 +282,20 @@ pub async fn set_visibility(
     state
         .engine
         .set_visibility(id, request.is_public, session.user_id, address.ip())
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn set_deploy_on_push(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    PathId(id): PathId<ApplicationId>,
+    JsonBody(request): JsonBody<DeployOnPushRequest>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .database
+        .set_deploy_on_push(id, request.is_enabled, session.user_id, address.ip())
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

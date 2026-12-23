@@ -14,6 +14,7 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Owner account created with a one-time code, sessions and an audit log
 - Projects and applications
 - Deployments from public and private GitHub repositories with a Dockerfile, picked from a list or pasted as a link
+- Deployment of new commits within about a minute after a push, switched on per application
 - Several services from a Docker Compose file: the main one gets the address, chosen ones get their own, the others stay on a private network
 - Builds in a disposable, unprivileged BuildKit container with CPU, memory and time limits
 - Zero-downtime switching: a version that fails its health check never receives traffic
@@ -32,7 +33,7 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 
 ## Not built yet
 
-Webhooks, deleting applications and databases, and automatic backups outside the server.
+Deleting applications and databases, and automatic backups outside the server.
 
 ## Install
 
@@ -101,6 +102,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET, POST | `/api/v1/projects/{id}/apps` | List and create applications |
 | GET | `/api/v1/apps` | All applications with status, usage and latest deployment |
 | GET, PUT | `/api/v1/apps/{id}` | Application details and settings |
+| PUT | `/api/v1/apps/{id}/deploy-on-push` | Switch deploying on push |
 | GET | `/api/v1/apps/{id}/status` | Container state, start time and restarts |
 | GET | `/api/v1/apps/{id}/metrics` | CPU and memory over the last hour |
 | POST | `/api/v1/apps/{id}/start`, `stop`, `restart` | Control the live version; 202 when it takes longer than 15 seconds |

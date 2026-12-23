@@ -18,7 +18,7 @@ pub struct NewDeployment<'a> {
     pub application_id: ApplicationId,
     pub idempotency_key: Option<&'a str>,
     pub restores: Option<DeploymentId>,
-    pub user_id: UserId,
+    pub user_id: Option<UserId>,
     pub ip: IpAddr,
 }
 
@@ -91,9 +91,11 @@ impl Database {
         insert_audit(
             &mut *transaction,
             AuditEntry {
-                user_id: Some(request.user_id),
+                user_id: request.user_id,
                 action: if request.restores.is_some() {
                     "deployment.restore"
+                } else if request.user_id.is_none() {
+                    "deployment.push"
                 } else {
                     "deployment.create"
                 },
@@ -282,7 +284,7 @@ impl Database {
                 application_id: restored.application_id,
                 idempotency_key: None,
                 restores: Some(id),
-                user_id,
+                user_id: Some(user_id),
                 ip,
             })
             .await?;

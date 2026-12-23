@@ -117,6 +117,10 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/apps/{id}/visibility", put(applications::set_visibility))
         .route(
+            "/apps/{id}/deploy-on-push",
+            put(applications::set_deploy_on_push),
+        )
+        .route(
             "/server/domain",
             put(domains::set_server_domain).delete(domains::remove_server_domain),
         )

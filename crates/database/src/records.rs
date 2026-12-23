@@ -71,6 +71,7 @@ pub struct ApplicationRecord {
     pub live_deployment_id: Option<DeploymentId>,
     pub is_stopped: bool,
     pub is_public: bool,
+    pub deploys_on_push: bool,
     pub domain: Option<DomainName>,
     pub database_id: Option<DatabaseId>,
     pub database_name: Option<Slug>,

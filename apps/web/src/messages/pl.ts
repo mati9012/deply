@@ -412,6 +412,16 @@ export const pl: Messages = {
   settings: {
     description: "Zmiany działają od następnego wdrożenia. Aktywna wersja się nie zmieni.",
     saved: "Zapisano. Wdróż aplikację, aby użyć nowych ustawień.",
+    push: {
+      title: "Wdrażanie po pushu",
+      on: "Nowe commity wdrażają się same",
+      onHint: (branch) =>
+        `Deply co minutę sprawdza gałąź ${branch} na GitHubie i wdraża nowe commity. Zatrzymana aplikacja czeka, aż ją uruchomisz.`,
+      off: "Nowe commity czekają na Ciebie",
+      offHint: "Włącz, aby każdy push na gałąź wdrażał się w około minutę.",
+      enable: "Wdrażaj po pushu",
+      disable: "Nie wdrażaj po pushu",
+    },
   },
   deployment: {
     title: {

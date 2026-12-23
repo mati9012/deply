@@ -117,6 +117,11 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await expect(page.getByRole("img", { name: /CPU over the last hour/ })).toBeVisible();
     await snapshot(page, "application");
     await page.getByRole("link", { name: "Settings" }).click();
+    await button("Deploy on push").click();
+    await expect(page.getByText("New commits deploy themselves")).toBeVisible();
+    await snapshot(page, "deploy-on-push");
+    await button("Stop deploying on push").click();
+    await expect(page.getByText("New commits wait for you")).toBeVisible();
     await page.getByLabel("Port").fill("8000");
     await button("Save").click();
     await expect(page.getByRole("status")).toContainText("Saved");

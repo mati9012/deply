@@ -6,10 +6,10 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use reqwest::{Method, StatusCode};
-use serde_json::json;
-use tokio::time::sleep;
+use serde_json::{Value, json};
+use tokio::time::{Instant, sleep};
 
 use crate::harness::{Stack, docker, text, website};
 
@@ -202,5 +202,93 @@ RUN mkdir"
         docker(&["port", &proxy])?,
         format!("80/tcp -> 127.0.0.1:{}", stack.proxy_port)
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_deploys_only_applications_that_ask_for_it() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let application = owner.publish_application(&website("first")).await?;
+    let id = text(&application, "id")?;
+    let hostname = text(&application, "hostname")?;
+    let repository = text(&application, "repository")?;
+    let first = owner.deploy_live(&id).await?;
+    let path = format!("/api/v1/apps/{id}/deploy-on-push");
+    let deployments = format!("/api/v1/apps/{id}/deployments");
+    let count = async || -> Result<usize> {
+        let listed = owner.get(&deployments).await?;
+        Ok(listed.as_array().context("no list")?.len())
+    };
+    let quiet = Duration::from_secs(3);
+
+    let origin = stack.url("");
+    let refused = stack
+        .send(
+            Method::PUT,
+            &path,
+            &[("origin", &origin)],
+            Some(&json!({ "is_enabled": true })),
+        )
+        .await?;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+    stack.publish(&repository, &website("second"))?;
+    sleep(quiet).await;
+    assert_eq!(count().await?, 1);
+
+    let switch = async |is_enabled: bool| -> Result<()> {
+        let body = json!({ "is_enabled": is_enabled });
+        let changed = owner.call(Method::PUT, &path, Some(&body)).await?;
+        assert_eq!(changed.status(), StatusCode::NO_CONTENT);
+        Ok(())
+    };
+    let latest_live = async |expected: usize| -> Result<Value> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while count().await? < expected {
+            ensure!(Instant::now() < deadline, "the push was not deployed");
+            sleep(Duration::from_millis(200)).await;
+        }
+        let latest = owner.get(&deployments).await?[0].clone();
+        owner
+            .wait_for_status(&text(&latest, "id")?, &["live", "failed"])
+            .await
+    };
+    switch(true).await?;
+    assert_eq!(latest_live(2).await?["status"], "live");
+    assert_eq!(stack.visit(&hostname, "/").await?.1, "second");
+
+    let third = stack.publish(&repository, &website("third"))?;
+    assert_eq!(latest_live(3).await?["commit_sha"], third.trim());
+    assert_eq!(stack.visit(&hostname, "/").await?.1, "third");
+
+    let restore = format!("/api/v1/deployments/{}/restore", text(&first, "id")?);
+    let restored = owner.start_deployment(&restore).await?;
+    owner.wait_for_status(&restored, &["live"]).await?;
+    sleep(quiet).await;
+    switch(false).await?;
+    switch(true).await?;
+    sleep(quiet).await;
+    assert_eq!(count().await?, 4);
+    assert_eq!(stack.visit(&hostname, "/").await?.1, "first");
+
+    stack.publish(&repository, "FROM scratch\nBROKEN")?;
+    assert_eq!(latest_live(5).await?["status"], "failed");
+    sleep(quiet).await;
+    assert_eq!(count().await?, 5);
+    assert_eq!(stack.visit(&hostname, "/").await?.1, "first");
+
+    owner.command(&format!("/api/v1/apps/{id}/stop")).await?;
+    stack.publish(&repository, &website("fourth"))?;
+    sleep(quiet).await;
+    assert_eq!(count().await?, 5);
+    owner.command(&format!("/api/v1/apps/{id}/start")).await?;
+    assert_eq!(latest_live(6).await?["status"], "live");
+    assert_eq!(stack.visit(&hostname, "/").await?.1, "fourth");
+
+    let audited = stack.query(
+        "SELECT count(*) FROM audit_logs WHERE action = 'deployment.push' AND user_id IS NULL",
+    )?;
+    assert_eq!(audited.trim(), "4");
     Ok(())
 }

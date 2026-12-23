@@ -8,6 +8,7 @@ mod events;
 mod github;
 mod log;
 mod log_stream;
+mod pushes;
 mod routing;
 mod stack;
 
