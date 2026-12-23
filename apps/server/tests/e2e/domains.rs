@@ -22,6 +22,14 @@ const SERVER_ADDRESS: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 10);
 const DOMAIN: &str = "shop.example.test";
 const FOREIGN_DOMAIN: &str = "elsewhere.example.test";
 const API_DOMAIN: &str = "api.example.test";
+const SERVER_DOMAIN: &str = "firma.test";
+const SERVER_HOSTNAMES: [&str; 5] = [
+    "deply-check.firma.test",
+    "web.firma.test",
+    "api-web.firma.test",
+    "web-shop.firma.test",
+    "deply-shop.firma.test",
+];
 const CERTIFICATE_DEADLINE: Duration = Duration::from_secs(60);
 
 struct Authority {
@@ -98,17 +106,48 @@ async fn start_authority(stack: &Stack) -> Result<Authority> {
     })
 }
 
+async fn open_to_visitors(stack: &mut Stack, hostnames: &[&str]) -> Result<Authority> {
+    let authority = start_authority(stack).await?;
+    stack.public_access = Some(PublicAccess {
+        bind: if is_rootless()? {
+            Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            Ipv4Addr::LOCALHOST.into()
+        },
+        http_port: free_port().await?,
+        https_port: free_port().await?,
+        certificates: CertificateAuthority {
+            directory: "https://pebble:14000/dir".to_owned(),
+            directory_root: Some(DIRECTORY_ROOT.to_owned()),
+            issuing_root: Some(authority.issuing_root.clone()),
+        },
+        ..PublicAccess::new(SERVER_ADDRESS)
+    });
+    stack.crash_server().await?;
+    stack.start_server().await?;
+    let proxy = format!("{}-proxy", stack.instance);
+    let mut connect = vec!["network", "connect"];
+    for hostname in hostnames {
+        connect.extend(["--alias", hostname]);
+    }
+    connect.extend([authority.network.as_str(), proxy.as_str()]);
+    docker(&connect)?;
+    Ok(authority)
+}
+
 fn visitor(stack: &Stack, authority: &Authority) -> Result<(Client, u16, u16)> {
     let public = stack.public_access.as_ref().context("no public access")?;
     let https = SocketAddr::from((Ipv4Addr::LOCALHOST, public.https_port));
-    let client = Client::builder()
+    let client = [DOMAIN, FOREIGN_DOMAIN, API_DOMAIN]
+        .into_iter()
+        .chain(SERVER_HOSTNAMES)
+        .fold(Client::builder(), |client, hostname| {
+            client.resolve(hostname, https)
+        })
         .no_proxy()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(5))
         .tls_certs_merge([authority.issuing_root.clone()])
-        .resolve(DOMAIN, https)
-        .resolve(FOREIGN_DOMAIN, https)
-        .resolve(API_DOMAIN, https)
         .build()?;
     Ok((client, public.http_port, public.https_port))
 }
@@ -237,34 +276,7 @@ async fn verified_domains_get_a_certificate_and_follow_deployments() -> Result<(
     assert_eq!(disabled.status(), StatusCode::CONFLICT);
 
     let cookie = owner.cookie.clone();
-    let authority = start_authority(&stack).await?;
-    stack.public_access = Some(PublicAccess {
-        bind: if is_rootless()? {
-            Ipv4Addr::UNSPECIFIED.into()
-        } else {
-            Ipv4Addr::LOCALHOST.into()
-        },
-        http_port: free_port().await?,
-        https_port: free_port().await?,
-        certificates: CertificateAuthority {
-            directory: "https://pebble:14000/dir".to_owned(),
-            directory_root: Some(DIRECTORY_ROOT.to_owned()),
-            issuing_root: Some(authority.issuing_root.clone()),
-        },
-        ..PublicAccess::new(SERVER_ADDRESS)
-    });
-    stack.crash_server().await?;
-    stack.start_server().await?;
-    docker(&[
-        "network",
-        "connect",
-        "--alias",
-        DOMAIN,
-        "--alias",
-        API_DOMAIN,
-        &authority.network,
-        &format!("{}-proxy", stack.instance),
-    ])?;
+    let authority = open_to_visitors(&mut stack, &[DOMAIN, API_DOMAIN]).await?;
     let owner = Owner {
         stack: &stack,
         cookie: cookie.clone(),
@@ -374,5 +386,172 @@ async fn verified_domains_get_a_certificate_and_follow_deployments() -> Result<(
     assert!(client.get(&address).send().await.is_err());
     let missing = format!("/api/v1/domains/{}/check", Uuid::new_v4());
     assert_eq!(owner.command(&missing).await?, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+async fn hostnames(owner: &Owner<'_>) -> Result<Vec<String>> {
+    let list = owner.get("/api/v1/domains").await?;
+    let domains = list["domains"].as_array().context("no domains")?;
+    let mut hostnames = domains
+        .iter()
+        .map(|domain| text(domain, "hostname"))
+        .collect::<Result<Vec<_>>>()?;
+    hostnames.sort();
+    Ok(hostnames)
+}
+
+async fn wait_for_page(client: &Client, https_port: u16, hostname: &str) -> Result<String> {
+    let deadline = Instant::now() + CERTIFICATE_DEADLINE;
+    loop {
+        ensure!(Instant::now() < deadline, "{hostname} is not served");
+        let page = client
+            .get(format!("https://{hostname}:{https_port}/"))
+            .send()
+            .await;
+        if let Ok(page) = page
+            && page.status() == StatusCode::OK
+        {
+            return Ok(page.text().await?.trim().to_owned());
+        }
+        sleep(Duration::from_millis(300)).await;
+    }
+}
+
+async fn assert_hidden(client: &Client, https_port: u16, hostname: &str) {
+    let page = client
+        .get(format!("https://{hostname}:{https_port}/"))
+        .send()
+        .await;
+    assert!(page.is_err() || page.is_ok_and(|page| page.status() == StatusCode::NOT_FOUND));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn applications_get_addresses_under_the_server_domain() -> Result<()> {
+    let mut stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let older = owner.publish_application(&website("older")).await?;
+    let older = text(&older, "id")?;
+    owner.deploy_live(&older).await?;
+    let server = "/api/v1/server/domain";
+    let body = json!({ "hostname": SERVER_DOMAIN });
+    let unavailable = owner.call(Method::PUT, server, Some(&body)).await?;
+    assert_eq!(unavailable.status(), StatusCode::CONFLICT);
+
+    let cookie = owner.cookie.clone();
+    stack.resolver = Resolver {
+        overrides: SERVER_HOSTNAMES
+            .into_iter()
+            .map(|hostname| (hostname.to_owned(), SERVER_ADDRESS.into()))
+            .collect(),
+    };
+    let authority = open_to_visitors(&mut stack, &SERVER_HOSTNAMES).await?;
+    let owner = Owner {
+        stack: &stack,
+        cookie,
+    };
+    let visibility = format!("/api/v1/apps/{older}/visibility");
+    let public = json!({ "is_public": true });
+    let missing = owner.call(Method::PUT, &visibility, Some(&public)).await?;
+    assert_eq!(missing.status(), StatusCode::CONFLICT);
+    for path in [server, visibility.as_str()] {
+        let anonymous = stack.send(Method::PUT, path, &[], Some(&body)).await?;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    }
+    for hostname in ["localhost", "*.firma.test", "203.0.113.10"] {
+        let body = json!({ "hostname": hostname });
+        let refused = owner.call(Method::PUT, server, Some(&body)).await?;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let saved = owner.call(Method::PUT, server, Some(&body)).await?;
+    assert_eq!(saved.status(), StatusCode::NO_CONTENT);
+    let list = owner.get("/api/v1/domains").await?;
+    assert_eq!(list["server_domain"]["is_verified"], true, "{list}");
+    assert_eq!(hostnames(&owner).await?.len(), 0);
+
+    let showing = website("newer").replace(
+        "CMD [\"httpd\"",
+        "CMD [\"sh\", \"-c\", \"echo $DEPLY_URL $LINK > /www/index.html; exec \\\"$@\\\"\", \"sh\", \"httpd\"",
+    );
+    let api = website("api").replace("\"3000\"", "\"4000\"");
+    stack.publish_files(
+        "user/newer",
+        &[
+            ("Dockerfile", &showing),
+            ("api/Dockerfile", &api),
+            (
+                "compose.yaml",
+                "services: {web: {build: ., ports: ['3000']}, api: {build: api}}",
+            ),
+        ],
+    )?;
+    let project = owner
+        .create("/api/v1/projects", &json!({ "name": "blog" }))
+        .await?;
+    let applications = format!("/api/v1/projects/{}/apps", text(&project, "id")?);
+    let settings = |name: &str, is_public: bool| {
+        json!({
+            "name": name, "is_public": is_public, "repository": "user/newer", "branch": "main",
+            "port": 3000, "health_path": "/health", "memory_mb": 256, "cpu_millis": 500,
+            "source": "compose", "main_service": "web",
+            "addresses": [{ "service": "api", "port": 4000 }]
+        })
+    };
+    owner
+        .create(&applications, &settings("hidden", false))
+        .await?;
+    let newer = owner.create(&applications, &settings("web", true)).await?;
+    let newer = text(&newer, "id")?;
+    assert_eq!(
+        hostnames(&owner).await?,
+        ["api-web.firma.test", "web.firma.test"]
+    );
+    let link = json!({ "value": "${DEPLY_URL_API}/v1?${OTHER}", "is_secret": true });
+    owner
+        .call(
+            Method::PUT,
+            &format!("/api/v1/apps/{newer}/environment/LINK"),
+            Some(&link),
+        )
+        .await?;
+    owner.deploy_live(&newer).await?;
+    let (client, _, https_port) = visitor(&stack, &authority)?;
+    assert_eq!(
+        wait_for_page(&client, https_port, "web.firma.test").await?,
+        "https://web.firma.test https://api-web.firma.test/v1?${OTHER}"
+    );
+    assert_eq!(
+        wait_for_page(&client, https_port, "api-web.firma.test").await?,
+        "api"
+    );
+    assert_hidden(&client, https_port, "web-shop.firma.test").await;
+
+    let published = owner.call(Method::PUT, &visibility, Some(&public)).await?;
+    assert_eq!(published.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        wait_for_page(&client, https_port, "web-shop.firma.test").await?,
+        "older"
+    );
+    let managed = text(&find_domain(&owner, "web.firma.test").await?, "id")?;
+    let kept = owner
+        .call(Method::DELETE, &format!("/api/v1/domains/{managed}"), None)
+        .await?;
+    assert_eq!(kept.status(), StatusCode::NOT_FOUND);
+
+    let private = json!({ "is_public": false });
+    owner.call(Method::PUT, &visibility, Some(&private)).await?;
+    let (client, _, https_port) = visitor(&stack, &authority)?;
+    assert_hidden(&client, https_port, "web-shop.firma.test").await;
+    assert_eq!(hostnames(&owner).await?.len(), 2);
+
+    run_browser_test(&stack, "server-domain", &[]).await?;
+
+    let removed = owner.call(Method::DELETE, server, None).await?;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    assert_eq!(hostnames(&owner).await?.len(), 0);
+    let (client, _, https_port) = visitor(&stack, &authority)?;
+    assert_hidden(&client, https_port, "web.firma.test").await;
+    let application = owner.get(&format!("/api/v1/apps/{newer}")).await?;
+    assert_eq!(application["is_public"], false);
+    assert_eq!(application["hostname"], "web.blog.localhost");
     Ok(())
 }

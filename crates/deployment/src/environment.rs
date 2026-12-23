@@ -1,4 +1,4 @@
-use deply_core::{ApplicationId, VariableName};
+use deply_core::{ApplicationId, VariableName, url_variable};
 use deply_database::{Database, DatabaseError};
 use deply_runtime::ContainerVariable;
 use deply_secrets::{SealingFailed, SecretKey};
@@ -52,6 +52,23 @@ impl Environment {
 }
 
 impl Environment {
+    pub fn add_addresses(&mut self, addresses: Vec<(String, String)>) {
+        for variable in &mut self.variables {
+            for (name, url) in &addresses {
+                variable.value = variable.value.replace(&format!("${{{name}}}"), url);
+            }
+        }
+        for (name, value) in addresses {
+            if self.variables.iter().all(|variable| variable.name != name) {
+                self.variables.push(ContainerVariable {
+                    name,
+                    value,
+                    is_secret: false,
+                });
+            }
+        }
+    }
+
     pub fn secrets(&self) -> Vec<String> {
         self.variables
             .iter()
@@ -62,6 +79,33 @@ impl Environment {
 }
 
 impl DeploymentEngine {
+    pub async fn address_variables(
+        &self,
+        id: ApplicationId,
+    ) -> Result<Vec<(String, String)>, DatabaseError> {
+        let application = self.database.find_application(id).await?;
+        let public = self.database.list_public_addresses(id).await?;
+        let services = application.addresses.iter().map(|address| &address.service);
+        Ok([None]
+            .into_iter()
+            .chain(services.map(Some))
+            .map(|service| {
+                let domain = public.iter().find(|(owner, _)| owner.as_ref() == service);
+                let url = domain.map_or_else(
+                    || {
+                        let hostname = service.map_or_else(
+                            || application.hostname(),
+                            |service| application.service_hostname(service),
+                        );
+                        format!("http://{hostname}:{}", self.proxy.local_port())
+                    },
+                    |(_, domain)| format!("https://{domain}"),
+                );
+                (url_variable(service), url)
+            })
+            .collect())
+    }
+
     pub fn seal_variable(
         &self,
         application_id: ApplicationId,

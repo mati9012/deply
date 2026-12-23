@@ -73,11 +73,13 @@ impl Database {
         ip: IpAddr,
     ) -> Result<ApplicationId, DatabaseError> {
         let mut transaction = self.pool.begin().await?;
-        let (application_id, hostname): (ApplicationId, DomainName) =
-            sqlx::query_as("DELETE FROM domains WHERE id = $1 RETURNING application_id, hostname")
-                .bind(id)
-                .fetch_one(&mut *transaction)
-                .await?;
+        let (application_id, hostname): (ApplicationId, DomainName) = sqlx::query_as(
+            "DELETE FROM domains WHERE id = $1 AND NOT is_managed
+                 RETURNING application_id, hostname",
+        )
+        .bind(id)
+        .fetch_one(&mut *transaction)
+        .await?;
         insert_audit(
             &mut *transaction,
             AuditEntry {

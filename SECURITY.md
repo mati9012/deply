@@ -42,6 +42,7 @@ The end-to-end tests check most of these by trying to break them.
 - Anyone who controls the Docker daemon or runs as the Deply user can read application secrets, because containers need them in plain text. An application can also print its own secrets in a form Deply does not recognise.
 - Every local user of the server can listen on ports from 80 up, because rootless Docker needs it.
 - Services of a Compose file can call each other without limits, and get the capabilities `DAC_OVERRIDE` and `FOWNER` as well, because official database images need them to prepare their volumes.
+- With a server domain, new applications are on the internet as soon as they are deployed, and certificates make their names public. Hide an application that has no login or an unfinished setup screen before deploying it.
 - A Compose file can ask for the Docker socket, `privileged`, server directories or the host network, and Deply grants them. Such a service can read the data and secrets of every application and of Deply. Whoever can push to the deployed branch can therefore take over the user that runs Docker. Deploy only repositories you trust.
 - Images may come from any registry, so a Compose file can make Docker call addresses in your network.
 - Values of `configs` and `secrets` are written into the container and stay there until it is removed.

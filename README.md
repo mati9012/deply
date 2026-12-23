@@ -23,6 +23,7 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Uploading a `.env` file; it is read in the browser and saved as secrets
 - Environment variables and encrypted secrets that cannot be read back
 - Live application logs with search and levels, secrets masked
+- One domain for the server: every new application gets its own HTTPS address, such as `app.example.com`
 - Your own domains with DNS checks and automatic HTTPS certificates
 - PostgreSQL databases on private networks, with encrypted daily backups and restoring
 - CPU and memory of each application and database over the last hour, and the usage of the server
@@ -91,6 +92,8 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET | `/api/v1/domains` | Every domain and its state |
 | POST | `/api/v1/domains/{id}/check` | Check DNS and the certificate now |
 | DELETE | `/api/v1/domains/{id}` | Remove a domain |
+| PUT, DELETE | `/api/v1/server/domain` | Set or remove the domain of the server |
+| PUT | `/api/v1/apps/{id}/visibility` | Publish the application under the server domain or hide it |
 | POST | `/api/v1/projects/{id}/databases` | Create a PostgreSQL database |
 | GET | `/api/v1/databases` | Every database with status and usage |
 | GET | `/api/v1/databases/{id}` | Size, connected applications and backups |

@@ -10,6 +10,8 @@ const PENDING_EVENTS: usize = 1024;
 pub enum Event {
     #[serde(rename = "application.changed")]
     ApplicationChanged { application_id: ApplicationId },
+    #[serde(rename = "server_domain.changed")]
+    ServerDomainChanged,
     #[serde(rename = "database.changed")]
     DatabaseChanged { database_id: DatabaseId },
     #[serde(rename = "deployment.changed")]

@@ -155,6 +155,11 @@ impl Proxy {
         self.public.as_ref()?.certificate_expiry(hostname).await
     }
 
+    #[must_use]
+    pub fn local_port(&self) -> u16 {
+        self.local_port
+    }
+
     pub async fn candidate_status(&self, path: &HealthPath) -> Option<u16> {
         self.client
             .get(format!("http://127.0.0.1:{}{path}", self.local_port))

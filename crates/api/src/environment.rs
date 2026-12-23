@@ -46,9 +46,16 @@ impl From<EnvironmentEntry> for VariableResponse {
 }
 
 #[derive(Serialize)]
+struct AddressVariable {
+    name: String,
+    value: String,
+}
+
+#[derive(Serialize)]
 pub struct EnvironmentResponse {
     is_restart_needed: bool,
     variables: Vec<VariableResponse>,
+    addresses: Vec<AddressVariable>,
 }
 
 pub async fn list(
@@ -57,11 +64,16 @@ pub async fn list(
 ) -> Result<Json<EnvironmentResponse>, ApiError> {
     let application = state.database.find_application(id).await?;
     let (revision, entries) = state.database.list_environment(id).await?;
+    let addresses = state.engine.address_variables(id).await?;
     let live_revision = state.database.live_environment_revision(id).await?;
     Ok(Json(EnvironmentResponse {
         is_restart_needed: !application.is_stopped
             && live_revision.is_some_and(|live| live != revision),
         variables: entries.into_iter().map(Into::into).collect(),
+        addresses: addresses
+            .into_iter()
+            .map(|(name, value)| AddressVariable { name, value })
+            .collect(),
     }))
 }
 

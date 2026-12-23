@@ -55,6 +55,7 @@ export interface Application extends Settings {
   url: string;
   links: { service: string; hostname: string; url: string }[];
   domain: string | null;
+  is_public: boolean;
   database_id: string | null;
   database_name: string | null;
   live_deployment_id: string | null;
@@ -114,6 +115,7 @@ export interface Variable {
 
 export interface Environment {
   is_restart_needed: boolean;
+  addresses: { name: string; value: string }[];
   variables: Variable[];
 }
 
@@ -123,6 +125,12 @@ export interface VariableDraft {
   is_secret: boolean;
 }
 
+export interface ServerDomain {
+  hostname: string;
+  found_addresses: string[];
+  is_verified: boolean;
+}
+
 export interface Domain {
   id: string;
   application_id: string;
@@ -130,6 +138,7 @@ export interface Domain {
   project_name: string;
   hostname: string;
   service: string | null;
+  is_managed: boolean;
   found_addresses: string[];
   created_at: string;
   checked_at: string | null;
@@ -139,6 +148,7 @@ export interface Domain {
 
 export interface DomainList {
   server_address: string | null;
+  server_domain: ServerDomain | null;
   domains: Domain[];
 }
 

@@ -20,7 +20,7 @@ use deply_runtime::{ApplicationContainer, BuildSource, ContainerRuntime, Contain
 use deply_secrets::SecretKey;
 use routing::{Candidate, Version};
 use stack::{BuiltVersion, Release, StackStart, data_services};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, sleep};
 
 use log::DeploymentLog;
@@ -57,6 +57,7 @@ pub struct DeploymentEngine {
     resolver: Resolver,
     backup_directory: PathBuf,
     candidate: Mutex<Option<Candidate>>,
+    domains_changed: Notify,
 }
 
 impl DeploymentEngine {
@@ -80,6 +81,7 @@ impl DeploymentEngine {
             resolver,
             backup_directory: vault.backup_directory,
             candidate: Mutex::new(None),
+            domains_changed: Notify::new(),
         }
     }
 
@@ -156,7 +158,10 @@ impl DeploymentEngine {
     }
 
     async fn environment(&self, id: ApplicationId) -> Result<Environment, EnvironmentError> {
-        Environment::load(&self.database, &self.secret_key, id).await
+        let addresses = self.address_variables(id).await?;
+        let mut environment = Environment::load(&self.database, &self.secret_key, id).await?;
+        environment.add_addresses(addresses);
+        Ok(environment)
     }
 
     async fn process(&self, job: ClaimedJob) {

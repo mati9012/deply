@@ -33,6 +33,18 @@ export function ApplicationEnvironment() {
         <RestartNotice applicationId={application.id} onRestarted={reload} />
       )}
       <FileImport applicationId={application.id} saved={data.variables} reload={reload} />
+      <section className="stack" aria-label={texts.addresses}>
+        <h2>{texts.addresses}</h2>
+        <p className="muted">{texts.addressesHint}</p>
+        <dl className="address-variables">
+          {data.addresses.map(({ name, value }) => (
+            <div key={name}>
+              <dt className="mono">{name}</dt>
+              <dd className="mono">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
       <VariableGroup title={texts.variables} hint={texts.variablesHint} {...group(false)} />
       <VariableGroup title={texts.secrets} hint={texts.secretsHint} {...group(true)} />
     </>

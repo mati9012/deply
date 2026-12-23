@@ -3,21 +3,25 @@ import { Field } from "./ui";
 
 export function DomainInput({
   isRequired,
+  label,
+  placeholder = "www.example.com",
   value,
   onChange,
 }: {
   isRequired: boolean;
+  label?: string;
+  placeholder?: string;
   value: string;
   onChange: (value: string) => void;
 }) {
   const { domains } = useMessages();
   return (
-    <Field label={domains.address} hint={domains.terms}>
+    <Field label={label ?? domains.address} hint={domains.terms}>
       <input
         required={isRequired}
         name="domain"
         inputMode="url"
-        placeholder="www.example.com"
+        placeholder={placeholder}
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}

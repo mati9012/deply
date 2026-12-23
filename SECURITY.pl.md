@@ -42,6 +42,7 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Kto kontroluje demona Dockera lub działa jako użytkownik Deply, odczyta sekrety aplikacji, bo kontenery potrzebują ich jawnie. Aplikacja może też wypisać własne sekrety w postaci, której Deply nie rozpozna.
 - Każdy lokalny użytkownik serwera może słuchać na portach od 80 wzwyż, bo wymaga tego rootless Docker.
 - Usługi z pliku Compose mogą się ze sobą łączyć bez ograniczeń i dostają też uprawnienia `DAC_OVERRIDE` i `FOWNER`, bo oficjalne obrazy baz potrzebują ich do przygotowania wolumenów.
+- Przy ustawionej domenie serwera nowe aplikacje są w internecie od razu po wdrożeniu, a certyfikaty ujawniają ich nazwy. Aplikację bez logowania albo z niedokończoną instalacją ukryj przed wdrożeniem.
 - Plik Compose może poprosić o socket Dockera, `privileged`, katalogi serwera albo sieć hosta, a Deply je da. Taka usługa odczyta dane i sekrety każdej aplikacji i samego Deply. Kto może wypchnąć zmiany na wdrażaną gałąź, może więc przejąć użytkownika, na którym działa Docker. Wdrażaj tylko repozytoria, którym ufasz.
 - Obrazy mogą pochodzić z dowolnego rejestru, więc plik Compose może skłonić Dockera do łączenia się z adresami w Twojej sieci.
 - Wartości z `configs` i `secrets` są zapisywane w kontenerze i zostają w nim do jego usunięcia.

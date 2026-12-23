@@ -8,6 +8,12 @@ const MAX_ADDRESSES: usize = 20;
 #[error("{0}")]
 pub struct InvalidValue(&'static str);
 
+impl InvalidValue {
+    pub(crate) const fn new(message: &'static str) -> Self {
+        Self(message)
+    }
+}
+
 macro_rules! validated_text {
     ($name:ident, $is_valid:path, $message:literal) => {
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]

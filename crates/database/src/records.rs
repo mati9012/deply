@@ -1,7 +1,8 @@
 use deply_core::{
     ApplicationId, ApplicationSource, BackupId, BranchName, CommitSha, ComposePath, DatabaseId,
     DeploymentId, DeploymentStatus, DomainId, DomainName, HealthPath, ProjectId, RepositoryName,
-    ResourceLimits, ServiceAddresses, ServiceName, Slug, UserId, VariableName, Version,
+    ResourceLimits, ServerDomain, ServiceAddresses, ServiceName, Slug, UserId, VariableName,
+    Version,
 };
 use std::collections::HashMap;
 
@@ -15,6 +16,13 @@ pub struct SessionRecord {
     pub email: String,
 }
 
+#[derive(Clone, Debug, FromRow)]
+pub struct ServerDomainRecord {
+    pub hostname: ServerDomain,
+    pub found_addresses: Vec<String>,
+    pub verified_at: Option<OffsetDateTime>,
+}
+
 #[derive(Debug, Serialize, FromRow)]
 pub struct ProjectRecord {
     pub id: ProjectId,
@@ -24,6 +32,7 @@ pub struct ProjectRecord {
 }
 
 pub struct NewApplication {
+    pub is_public: bool,
     pub project_id: ProjectId,
     pub name: Slug,
     pub settings: ApplicationSettings,
@@ -61,6 +70,7 @@ pub struct ApplicationRecord {
     pub service_domains: Json<HashMap<String, DomainName>>,
     pub live_deployment_id: Option<DeploymentId>,
     pub is_stopped: bool,
+    pub is_public: bool,
     pub domain: Option<DomainName>,
     pub database_id: Option<DatabaseId>,
     pub database_name: Option<Slug>,
@@ -164,6 +174,7 @@ pub struct DomainRecord {
     pub project_name: Slug,
     pub hostname: DomainName,
     pub service: Option<ServiceName>,
+    pub is_managed: bool,
     pub found_addresses: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,

@@ -6,6 +6,7 @@ use sqlx::types::Json;
 use crate::{
     ApplicationRecord, ApplicationSettings, AuditEntry, AuditResult, Database, DatabaseError,
     LiveApplication, NewApplication, ProjectRecord, audit::insert_audit,
+    server_domain::assign_addresses,
 };
 
 impl Database {
@@ -54,8 +55,9 @@ impl Database {
         sqlx::query(
             "INSERT INTO applications
              (id, project_id, name, repository, branch, port, health_path, memory_mb, cpu_millis,
-              source, compose_file, main_service, addresses)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+              source, compose_file, main_service, addresses, is_public)
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+                    $14 AND EXISTS (SELECT FROM server_domain)",
         )
         .bind(id)
         .bind(application.project_id)
@@ -70,8 +72,10 @@ impl Database {
         .bind(&application.settings.compose_file)
         .bind(&application.settings.main_service)
         .bind(Json(&application.settings.addresses))
+        .bind(application.is_public)
         .execute(&mut *transaction)
         .await?;
+        assign_addresses(&mut transaction, id).await?;
         insert_audit(
             &mut *transaction,
             AuditEntry {
@@ -116,6 +120,7 @@ impl Database {
         .bind(Json(&settings.addresses))
         .execute(&mut *lock.transaction)
         .await?;
+        assign_addresses(&mut lock.transaction, id).await?;
         lock.commit("application.update", user_id, ip).await?;
         self.find_application(id).await
     }
