@@ -25,6 +25,7 @@ pub enum ApiError {
     DeploymentInProgress,
     NotDeployed,
     ActionUnavailable,
+    NotStarted(String),
     TooManyVariables,
     DomainsUnavailable,
     ManagedVariable,
@@ -45,6 +46,9 @@ impl ApiError {
         let (status, code, message) = match self {
             Self::InvalidRequest(message) => {
                 return (StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message);
+            }
+            Self::NotStarted(message) => {
+                return (StatusCode::CONFLICT, "not_started", message);
             }
             Self::InvalidCredentials => (
                 StatusCode::UNAUTHORIZED,
@@ -201,6 +205,7 @@ impl From<ControlError> for ApiError {
                 tracing::error!(?error, "runtime error");
                 Self::Internal
             }
+            ControlError::NotStarted(failure) => Self::NotStarted(failure.message),
         }
     }
 }

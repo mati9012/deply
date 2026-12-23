@@ -14,7 +14,12 @@ export const DEFAULT_SETTINGS: Settings = {
   health_path: "/health",
   memory_mb: 1024,
   cpu_millis: 1000,
+  source: "dockerfile",
+  compose_file: null,
+  main_service: null,
 };
+
+const SOURCES = ["dockerfile", "compose"] as const;
 
 export function memoryLabel(megabytes: number): string {
   return megabytes < 1024 ? `${megabytes} MB` : `${megabytes / 1024} GB`;
@@ -36,10 +41,49 @@ export function SettingsFields({
         <RepositoryField settings={settings} onChange={change} />
       </FormSection>
       <FormSection title={form.build}>
-        <div className="choice">
-          <span className="strong">{form.dockerfile}</span>
-          <span className="small muted">{form.dockerfileHint}</span>
+        <div className="field-grid" role="radiogroup" aria-label={form.build}>
+          {SOURCES.map((source) => (
+            <label key={source} className="choice">
+              <input
+                type="radio"
+                name="source"
+                className="visually-hidden"
+                checked={settings.source === source}
+                onChange={() => change({ source })}
+              />
+              <span className="strong">{form.sources[source].name}</span>
+              <span className="small muted">{form.sources[source].hint}</span>
+            </label>
+          ))}
         </div>
+        {settings.source === "compose" && (
+          <div className="field-grid">
+            <Field label={form.mainService} hint={form.mainServiceHint}>
+              <input
+                name="main_service"
+                pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"
+                title={form.mainServiceHint}
+                maxLength={63}
+                autoComplete="off"
+                spellCheck={false}
+                value={settings.main_service ?? ""}
+                onChange={(event) => change({ main_service: event.target.value.trim() || null })}
+              />
+            </Field>
+            <Field label={form.composeFile} hint={form.composeFileHint}>
+              <input
+                name="compose_file"
+                pattern="[A-Za-z0-9._][A-Za-z0-9._\/\-]*\.ya?ml"
+                title={form.composeFileHint}
+                maxLength={200}
+                autoComplete="off"
+                spellCheck={false}
+                value={settings.compose_file ?? ""}
+                onChange={(event) => change({ compose_file: event.target.value.trim() || null })}
+              />
+            </Field>
+          </div>
+        )}
       </FormSection>
       <FormSection title={form.runtime}>
         <div className="field-grid">

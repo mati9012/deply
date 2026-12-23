@@ -48,7 +48,7 @@ test("the owner sets up the server and manages an application", async ({ page, c
     await page.getByRole("link", { name: "Create application" }).click();
     await page.getByLabel("Project name").fill("shop");
     await page.getByLabel("Name", { exact: true }).fill("web");
-    await page.getByLabel("Repository").fill("user/web");
+    await page.getByLabel("Repository", { exact: true }).fill("user/web");
     await page.getByLabel("Memory").selectOption("128");
     await button("Add variable").click();
     await page.getByLabel("Variable name").fill("LOG_LEVEL");

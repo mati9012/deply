@@ -115,6 +115,7 @@ pub fn router(state: ApiState) -> Router {
             get(applications::find).put(applications::update),
         )
         .route("/apps/{id}/status", get(applications::status))
+        .route("/apps/{id}/services", get(applications::services))
         .route("/apps/{id}/metrics", get(applications::metrics))
         .route("/apps/{id}/start", post(applications::start))
         .route("/apps/{id}/stop", post(applications::stop))

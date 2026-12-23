@@ -27,6 +27,17 @@ export interface Settings {
   health_path: string;
   memory_mb: number;
   cpu_millis: number;
+  source: "dockerfile" | "compose";
+  compose_file: string | null;
+  main_service: string | null;
+}
+
+export interface ServiceStatus {
+  name: string;
+  state: "starting" | "running" | "healthy" | "unhealthy" | "finished" | "crashed" | "stopped";
+  is_main: boolean;
+  keeps_data: boolean;
+  restarts: number;
 }
 
 export interface Application extends Settings {

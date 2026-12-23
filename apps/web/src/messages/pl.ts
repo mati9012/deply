@@ -176,8 +176,22 @@ export const pl: Messages = {
     repositoryFormat: "Użyj właściciel/nazwa albo linku do github.com",
     branch: "Gałąź",
     build: "Build",
-    dockerfile: "Dockerfile",
-    dockerfileHint: "W głównym katalogu repozytorium",
+    sources: {
+      dockerfile: {
+        name: "Dockerfile",
+        hint: "W głównym katalogu repozytorium",
+        step: (branch) => `Zbudujemy Twój Dockerfile z gałęzi ${branch}`,
+      },
+      compose: {
+        name: "Docker Compose",
+        hint: "Kilka usług z jednego pliku",
+        step: (branch) => `Przygotujemy usługi z pliku Compose z gałęzi ${branch}`,
+      },
+    },
+    mainService: "Główna usługa (opcjonalnie)",
+    mainServiceHint: "Dostanie adres. Pozostałe są prywatne.",
+    composeFile: "Plik Compose (opcjonalnie)",
+    composeFileHint: "Na przykład deploy/compose.yml",
     runtime: "Uruchamianie",
     port: "Port",
     healthCheck: "Health check",
@@ -185,7 +199,6 @@ export const pl: Messages = {
     memory: "Pamięć",
     cpu: "CPU",
     next: "Co się teraz stanie",
-    stepBuild: (branch) => `Zbudujemy Dockerfile z gałęzi ${branch}`,
     stepStart: (memory, cpu) => `Uruchomimy aplikację z limitem ${memory} pamięci i ${cpu}`,
     stepHealth: (path) => `Poczekamy na odpowiedź ${path}`,
     stepOpen: (hostname) => `Otworzysz ją pod adresem ${hostname}`,
@@ -395,7 +408,38 @@ export const pl: Messages = {
     nothingWasLiveText: "Nieudany kontener został usunięty. Popraw problem i wdróż ponownie.",
     back: (name) => `Wróć do ${name}`,
   },
+  services: {
+    title: "Usługi",
+    main: "Główna, ma adres",
+    keepsData: "Prywatna, przechowuje dane",
+    private: "Prywatna",
+    state: {
+      starting: "Uruchamianie",
+      running: "Działa",
+      healthy: "Sprawna",
+      unhealthy: "Niesprawna",
+      finished: "Zakończona",
+      crashed: "Awaria",
+      stopped: "Zatrzymana",
+    },
+  },
   failures: {
+    compose_not_found: {
+      title: "Nie ma pliku Compose.",
+      hint: "Dodaj compose.yml w głównym katalogu repozytorium albo wpisz jego ścieżkę w ustawieniach.",
+    },
+    compose_rejected: {
+      title: "Tego pliku Compose nie można użyć.",
+      hint: "Szczegóły techniczne pokazują każdą usługę i ustawienie do zmiany. Nic nie zostało uruchomione.",
+    },
+    image_unavailable: {
+      title: "Nie udało się pobrać obrazu.",
+      hint: "Sprawdź nazwę i tag w pliku Compose. Obrazy muszą być publiczne.",
+    },
+    service_failed: {
+      title: "Jedna z usług nie wystartowała.",
+      hint: "Szczegóły techniczne pokazują która i jej ostatnie linie.",
+    },
     application_exited: {
       title: "Aplikacja zatrzymała się, zanim była gotowa.",
       hint: "Jej ostatnie linie są w szczegółach technicznych. Zwykle brakuje ustawienia albo polecenie startowe jest błędne.",

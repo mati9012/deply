@@ -141,7 +141,7 @@ function CreateApplicationForm({
         <aside className="card form-aside">
           <h2>{form.next}</h2>
           <ol>
-            <li>{form.stepBuild(settings.branch)}</li>
+            <li>{form.sources[settings.source].step(settings.branch)}</li>
             <li>
               {form.stepStart(
                 memoryLabel(settings.memory_mb),

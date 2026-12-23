@@ -38,7 +38,7 @@ test("the owner connects GitHub and picks a private repository", async ({ page }
   await button("Sign in").click();
 
   await test.step("reads full links", async () => {
-    const repository = page.getByLabel("Repository");
+    const repository = page.getByLabel("Repository", { exact: true });
     const branch = page.getByLabel("Branch");
     for (const [link, name, expected] of [
       ["https://github.com/user/web", "user/web", "main"],

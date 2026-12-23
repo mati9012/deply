@@ -11,6 +11,7 @@ export function ApplicationSettings() {
   const messages = useMessages();
   const { application, reload } = useApplication();
   const { repository, branch, port, health_path, memory_mb, cpu_millis } = application;
+  const { source, compose_file, main_service } = application;
   const [settings, setSettings] = useState<Settings>({
     repository,
     branch,
@@ -18,6 +19,9 @@ export function ApplicationSettings() {
     health_path,
     memory_mb,
     cpu_millis,
+    source,
+    compose_file,
+    main_service,
   });
   const [isSaved, setSaved] = useState(false);
   const { isBusy, error, run } = useAction();
@@ -25,9 +29,9 @@ export function ApplicationSettings() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     run(async () => {
-      const source = readRepositoryLink(settings);
-      await put(`/apps/${application.id}`, source);
-      setSettings(source);
+      const next = readRepositoryLink(settings);
+      await put(`/apps/${application.id}`, next);
+      setSettings(next);
       setSaved(true);
       reload();
     });

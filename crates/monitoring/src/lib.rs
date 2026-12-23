@@ -10,13 +10,14 @@ use std::{
 use deply_core::ResourceLimits;
 use deply_database::{ApplicationRecord, Database, DatabaseError};
 use deply_runtime::{
-    ContainerRuntime, ContainerState, ContainerUsage, RuntimeError, database_service,
+    ContainerRuntime, ContainerState, ContainerUsage, RuntimeError, ServiceState, database_service,
 };
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use tokio::time::interval;
 use uuid::Uuid;
 
+pub use deply_runtime::ServiceStatus;
 use history::History;
 pub use history::Sample;
 pub use server::{ServerStatus, ServerUsage};
@@ -113,6 +114,22 @@ impl Monitor {
             started_at: container.started_at,
             restarts: container.restarts,
         })
+    }
+
+    pub async fn services(
+        &self,
+        application: &ApplicationRecord,
+    ) -> Result<Vec<ServiceStatus>, MonitoringError> {
+        let Some(deployment_id) = application.live_deployment_id else {
+            return Ok(Vec::new());
+        };
+        let mut services = self.runtime.stack_status(deployment_id).await?;
+        if application.is_stopped {
+            for service in &mut services {
+                service.state = ServiceState::Stopped;
+            }
+        }
+        Ok(services)
     }
 
     async fn sample(&self) -> Result<(), DatabaseError> {

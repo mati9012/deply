@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+deply-compose.workspace = true
 deply-core.workspace = true
 deply-database.workspace = true
 deply-git.workspace = true
@@ -19,6 +20,7 @@ deply-runtime.workspace = true
 deply-secrets.workspace = true
 futures-util.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true

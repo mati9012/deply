@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use deply_core::{ApplicationId, UserId};
+use deply_core::{ApplicationId, Failure, UserId};
 use deply_database::DatabaseError;
 use deply_runtime::RuntimeError;
 
@@ -31,6 +31,14 @@ pub enum ControlError {
     Environment(#[from] EnvironmentError),
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
+    #[error("{}", .0.message)]
+    NotStarted(Failure),
+}
+
+impl From<Failure> for ControlError {
+    fn from(failure: Failure) -> Self {
+        Self::NotStarted(failure)
+    }
 }
 
 impl DeploymentEngine {
@@ -47,7 +55,7 @@ impl DeploymentEngine {
             ApplicationAction::Stop => self.runtime.stop_application(live.deployment_id).await?,
             ApplicationAction::Start | ApplicationAction::Restart => {
                 self.runtime.stop_application(live.deployment_id).await?;
-                self.launch(&live).await?;
+                self.launch(&live, false).await?;
             }
         }
         lock.set_stopped(matches!(action, ApplicationAction::Stop))

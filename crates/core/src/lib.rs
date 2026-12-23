@@ -7,6 +7,7 @@ pub use id::{
     ApplicationId, BackupId, DatabaseId, DeploymentId, DomainId, JobId, ProjectId, UserId,
 };
 pub use values::{
-    BranchName, CommitSha, DomainName, EmailAddress, HealthPath, InvalidValue, RegistrationCode,
-    RepositoryName, ResourceLimits, Slug, VariableName, VariableValue,
+    ApplicationSource, BranchName, CommitSha, ComposePath, DomainName, EmailAddress, HealthPath,
+    InvalidValue, RegistrationCode, RepositoryName, ResourceLimits, ServiceName, Slug,
+    VariableName, VariableValue,
 };

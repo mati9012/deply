@@ -271,6 +271,28 @@ impl Stack {
     }
 
     pub fn publish(&self, repository: &str, dockerfile: &str) -> Result<String> {
+        self.push(repository, &[], dockerfile.as_bytes())
+    }
+
+    pub fn publish_files(&self, repository: &str, files: &[(&str, &str)]) -> Result<String> {
+        let directory = std::env::temp_dir()
+            .join(&self.instance)
+            .join(Uuid::new_v4().to_string());
+        for (path, contents) in files {
+            let path = directory.join(path);
+            std::fs::create_dir_all(path.parent().context("no directory")?)?;
+            std::fs::write(path, contents)?;
+        }
+        let archive = Command::new("tar")
+            .args(["--no-xattrs", "-cf", "-", "."])
+            .env("COPYFILE_DISABLE", "1")
+            .current_dir(&directory)
+            .output()?;
+        ensure!(archive.status.success(), "the fixture was not packed");
+        self.push(repository, &["files"], &archive.stdout)
+    }
+
+    fn push(&self, repository: &str, options: &[&str], contents: &[u8]) -> Result<String> {
         let mut child = Command::new("docker")
             .args([
                 "exec",
@@ -280,6 +302,7 @@ impl Stack {
                 repository,
                 "main",
             ])
+            .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -287,7 +310,7 @@ impl Stack {
             .stdin
             .take()
             .context("no standard input")?
-            .write_all(dockerfile.as_bytes())?;
+            .write_all(contents)?;
         let output = child.wait_with_output()?;
         ensure!(output.status.success(), "the fixture was not published");
         Ok(String::from_utf8(output.stdout)?.trim().to_owned())

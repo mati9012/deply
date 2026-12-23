@@ -19,6 +19,7 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | `core` | Identyfikatory, sprawdzone wartości, maszyna stanów wdrożenia |
 | `auth` | Hasła, tokeny, kody, limity prób |
 | `database` | Migracje i wszystkie zapytania SQL |
+| `compose` | Czyta pliki Compose i odrzuca nieobsługiwane ustawienia |
 | `git` | Klient GitHub App, zamiana gałęzi GitHub na commit |
 | `secrets` | Plik klucza i szyfrowanie z uwierzytelnieniem |
 | `runtime` | Trait `ContainerRuntime` i jego implementacja dla Dockera |
@@ -48,6 +49,27 @@ Zastąpiona wersja ma status `successful`. Każde wdrożenie pamięta własny po
 Deply sam numeruje wersje: `v0.1.0`, `v0.1.1` i tak dalej. Przywrócenie wersji tworzy nowe wdrożenie ze starym numerem wersji i obrazem, które przechodzi od razu z `preparing` do `starting`.
 
 Wdrożenie można anulować do etapu `switching_traffic`. Worker zatrzymuje build albo nowy kontener, a stara wersja działa dalej.
+
+## Docker Compose
+
+Deply czyta plik w izolacji builda: `compose.yaml`, `compose.yml`, `docker-compose.yaml` albo `docker-compose.yml` w głównym katalogu lub ścieżkę z ustawień.
+
+| Ustawienie | Co robi Deply |
+| --- | --- |
+| `image`, `build` | Buduje w izolacji albo pobiera z publicznego rejestru przy każdym wdrożeniu. Obrazy przypięte do digestu pobiera raz. |
+| `command`, `entrypoint`, `environment`, `user`, `working_dir`, `hostname`, `healthcheck`, `depends_on` | Działają jak w Compose |
+| `${ZMIENNA}`, `env_file: .env` | Biorą wartości ze środowiska ustawionego w panelu. Główna usługa dostaje całe środowisko, pozostałe tylko to, co daje im plik. |
+| `volumes` | Tylko nazwane wolumeny |
+| `ports` | Nie są publikowane. Główna usługa dostaje adres na porcie z ustawień. |
+| `networks`, `container_name` | Jedna prywatna sieć; nazwy i aliasy działają jako adresy |
+| `restart`, `labels`, `logging`, `deploy.resources`, `mem_limit` | Bez efektu; log o tym informuje, gdy ma to znaczenie. Każda usługa dostaje limity z ustawień, a wykresy pokazują główną usługę. |
+| Wszystko inne | Zatrzymuje wdrożenie i wskazuje usługę oraz ustawienie |
+
+Główna usługa to ta z ustawień albo jedyna z `ports`, albo jedyna z `ports` budowana z repozytorium.
+
+Każda wersja ma własną sieć, więc stare i nowe usługi się nie mieszają. Usługi bez wolumenu startują obok starych, jak każda aplikacja. Usługa z wolumenem działa dalej między wersjami i dołącza do sieci nowej. Restartuje się tylko wtedy, gdy zmieni się jej obraz, ustawienia lub zmienne, bo dwie kopie nie mogą pisać do jednego wolumenu. Główna usługa z wolumenem restartuje się zawsze. Gdy nowa wersja zawiedzie, Deply przywraca poprzednią definicję. Nie cofnie jednak zmian, które nowa wersja zrobiła w danych.
+
+Plik i identyfikatory obrazów są zapisane przy wdrożeniu bez wartości zmiennych, więc przywrócona wersja używa obecnego środowiska.
 
 ## GitHub
 

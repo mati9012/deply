@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { Deployment, Sample } from "../api";
+import type { Deployment, Sample, ServiceStatus } from "../api";
 import { memoryLabel } from "../components/settings-fields";
 import { DeploymentResult } from "../components/ui";
 import {
@@ -25,6 +25,7 @@ export function ApplicationOverview() {
   return (
     <>
       <Traffic {...context} />
+      <Services {...context} />
       <Resources {...context} />
       <div className="columns">
         <RecentDeployments {...context} />
@@ -123,6 +124,46 @@ function TrafficNote({
       <div className="title-row">{children}</div>
       <Link to={`/deployments/${deployment.id}`}>{link}</Link>
     </div>
+  );
+}
+
+const SERVICE_TONES: Record<ServiceStatus["state"], string> = {
+  starting: "tone-muted",
+  running: "tone-good",
+  healthy: "tone-good",
+  unhealthy: "tone-bad",
+  finished: "tone-muted",
+  crashed: "tone-bad",
+  stopped: "tone-muted",
+};
+
+function Services({ application }: ApplicationContext) {
+  const texts = useMessages().services;
+  const { data: services = [] } = useResource<ServiceStatus[]>(
+    `/apps/${application.id}/services`,
+    { everyMs: METRICS_REFRESH_MS },
+  );
+  if (services.length === 0) {
+    return null;
+  }
+  return (
+    <section aria-label={texts.title}>
+      <div className="section-head">
+        <h2>{texts.title}</h2>
+      </div>
+      {services.map((service) => (
+        <div key={service.name} className="list-row">
+          <span className="strong">{service.name}</span>
+          <span className="muted">
+            {service.is_main ? texts.main : service.keeps_data ? texts.keepsData : texts.private}
+          </span>
+          <span className="title-row">
+            <span className={`dot ${SERVICE_TONES[service.state]}`} aria-hidden />
+            {texts.state[service.state]}
+          </span>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -254,7 +295,7 @@ function HowItDeploys({ application }: ApplicationContext) {
   const texts = messages.application;
   const rows = [
     [texts.source, texts.sourceValue(application.repository, application.branch)],
-    [texts.build, messages.form.dockerfile],
+    [texts.build, messages.form.sources[application.source].name],
     [texts.healthCheck, texts.healthCheckValue(application.health_path, application.port)],
   ];
   return (

@@ -1,4 +1,5 @@
 mod access;
+mod compose;
 mod control;
 mod databases;
 mod deployments;

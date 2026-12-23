@@ -86,6 +86,16 @@ validated_text!(
     is_registration_code,
     "This is not a GitHub registration code."
 );
+validated_text!(
+    ComposePath,
+    is_compose_path,
+    "Use a path of a .yml or .yaml file in the repository."
+);
+validated_text!(
+    ServiceName,
+    is_service_name,
+    "Use the name of a service from the Compose file."
+);
 validated_text!(CommitSha, is_commit_sha, "This is not a full commit SHA.");
 validated_text!(
     EmailAddress,
@@ -190,6 +200,28 @@ fn is_variable_value(value: &str) -> bool {
     value.len() <= 16384 && !value.contains('\0')
 }
 
+fn is_compose_path(value: &str) -> bool {
+    value.len() <= 200
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_./".contains(&byte))
+        && !value.starts_with(['-', '/'])
+        && !value.contains("..")
+        && !value.contains("//")
+        && value
+            .strip_suffix(".yml")
+            .or_else(|| value.strip_suffix(".yaml"))
+            .is_some_and(|name| !name.is_empty() && !name.ends_with('/'))
+}
+
+fn is_service_name(value: &str) -> bool {
+    (1..=63).contains(&value.len())
+        && value.starts_with(|first: char| first.is_ascii_alphanumeric())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
 fn is_commit_sha(value: &str) -> bool {
     value.len() == 40
         && value
@@ -210,6 +242,15 @@ fn is_email(value: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_graphic() && !byte.is_ascii_uppercase())
         && !domain.contains('@')
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum ApplicationSource {
+    #[default]
+    Dockerfile,
+    Compose,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,8 +284,9 @@ impl ResourceLimits {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_branch_name, is_domain_name, is_email, is_health_path, is_registration_code,
-        is_repository_name, is_slug, is_variable_name, is_variable_value,
+        is_branch_name, is_compose_path, is_domain_name, is_email, is_health_path,
+        is_registration_code, is_repository_name, is_service_name, is_slug, is_variable_name,
+        is_variable_value,
     };
 
     #[test]
@@ -260,6 +302,8 @@ mod tests {
         assert!(is_domain_name("shop.example.com"));
         assert!(is_domain_name("xn--bcher-kva.example"));
         assert!(is_variable_value("line\nline"));
+        assert!(is_compose_path("deploy/docker-compose.prod.yml"));
+        assert!(is_service_name("web_1"));
     }
 
     #[test]
@@ -310,6 +354,29 @@ mod tests {
             "a.com\n",
         ] {
             assert!(!is_domain_name(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn rejects_compose_paths_and_services_with_special_meaning() {
+        for value in [
+            "",
+            ".yml",
+            "a/.yaml",
+            "../a.yml",
+            "/etc/a.yml",
+            "--a.yml",
+            "a b.yml",
+            "a.yml /etc",
+            "*.yml",
+            "a[b].yml",
+            "a.json",
+            "a\nb.yml",
+        ] {
+            assert!(!is_compose_path(value), "{value}");
+        }
+        for value in ["", "-a", "a b", "a/b", "a\n"] {
+            assert!(!is_service_name(value), "{value}");
         }
     }
 

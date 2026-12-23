@@ -345,6 +345,34 @@ async fn private_repositories_need_a_connection_and_get_a_short_lived_token() ->
         stack.publish("user/site", &website("public"))?;
         owner.deploy_live(&text(&public, "id")?).await?;
 
+        let compose = "services: {web: {build: {context: site}, ports: ['3000']}}";
+        stack.publish_files(
+            PRIVATE_REPOSITORY,
+            &[
+                ("compose.yml", compose),
+                ("site/Dockerfile", &website("stack")),
+            ],
+        )?;
+        let settings = json!({
+            "repository": PRIVATE_REPOSITORY, "branch": "main", "port": 3000,
+            "health_path": "/health", "memory_mb": 128, "cpu_millis": 500, "source": "compose"
+        });
+        let saved = owner
+            .call(
+                Method::PUT,
+                &format!("/api/v1/apps/{application_id}"),
+                Some(&settings),
+            )
+            .await?;
+        assert_eq!(saved.status(), StatusCode::OK);
+        owner.deploy_live(&application_id).await?;
+        assert_eq!(
+            stack.visit(&text(&application, "hostname")?, "/").await?.1,
+            "stack"
+        );
+        let tokens = stack.github.tokens().len();
+        assert_eq!(stack.github.revoked(), tokens);
+
         let stored =
             stack.query("SELECT encode(sealed_private_key, 'escape') FROM github_connections")?;
         assert!(!stored.is_empty() && !stored.contains("PRIVATE KEY"));

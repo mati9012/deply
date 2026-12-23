@@ -8,6 +8,7 @@ mod github;
 mod log;
 mod log_stream;
 mod routing;
+mod stack;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -15,9 +16,10 @@ use deply_core::{ApplicationId, DeploymentId, DeploymentStatus, Failure};
 use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError, LiveApplication};
 use deply_git::{AccessToken, GitHub};
 use deply_proxy::Proxy;
-use deply_runtime::{ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState};
+use deply_runtime::{ApplicationContainer, BuildSource, ContainerRuntime, ContainerState};
 use deply_secrets::SecretKey;
 use routing::Candidate;
+use stack::{BuiltVersion, Release, StackStart, data_services};
 use tokio::sync::Mutex;
 use tokio::time::{Instant, sleep};
 
@@ -114,28 +116,38 @@ impl DeploymentEngine {
     }
 
     async fn restore(&self, live: &LiveApplication) -> Result<(), ControlError> {
+        if live.compose.is_some() {
+            return self.launch(live, true).await;
+        }
         let status = self.runtime.application_status(live.deployment_id).await?;
         if status.state == ContainerState::Running {
             Ok(self.proxy.connect(live.application.id).await?)
         } else {
-            self.launch(live).await
+            self.launch(live, false).await
         }
     }
 
-    async fn launch(&self, live: &LiveApplication) -> Result<(), ControlError> {
+    async fn launch(&self, live: &LiveApplication, only_missing: bool) -> Result<(), ControlError> {
         let environment = self.environment(live.application.id).await?;
-        self.runtime
-            .start_application(&container_for(
-                &live.application,
-                live.deployment_id,
-                live.image_id.clone(),
-                live.live_port,
-                &environment,
-            ))
-            .await?;
-        self.database
-            .save_environment_revision(live.deployment_id, environment.revision)
-            .await?;
+        if let Some(compose) = &live.compose {
+            self.start_live_stack(live, compose, &environment, only_missing)
+                .await?;
+        } else {
+            self.runtime
+                .start_application(&container_for(
+                    &live.application,
+                    live.deployment_id,
+                    live.image_id.clone(),
+                    live.live_port,
+                    &environment,
+                ))
+                .await?;
+        }
+        if !only_missing {
+            self.database
+                .save_environment_revision(live.deployment_id, environment.revision)
+                .await?;
+        }
         self.runtime
             .keep_application_running(live.deployment_id)
             .await?;
@@ -172,7 +184,7 @@ impl DeploymentEngine {
                     .is_cancel_requested(id)
                     .await
                     .unwrap_or_default();
-                self.discard_candidate(id).await;
+                self.discard_candidate(job.application_id, id).await;
                 if is_cancelled {
                     log.write("The deployment was cancelled.").await;
                     self.database.cancel_deployment(id).await
@@ -184,7 +196,9 @@ impl DeploymentEngine {
                         .requeue_deployment(id, delay, &failure.message)
                         .await
                 } else {
-                    log.write(&failure.message).await;
+                    for line in failure.message.lines() {
+                        log.write(line).await;
+                    }
                     self.database.fail_deployment(id, &failure).await
                 }
             }
@@ -230,17 +244,21 @@ impl DeploymentEngine {
             .map_err(storage_failure)?;
         application.port = deployment.port;
         application.health_path = deployment.health_path;
-        let image_id = match deployment.image_id.filter(|_| deployment.is_restore) {
-            Some(image_id) => {
+        let restored = deployment.image_id.map(|image_id| BuiltVersion {
+            image_id,
+            compose: deployment.compose,
+        });
+        let version = match restored.filter(|_| deployment.is_restore) {
+            Some(version) => {
                 log.write(&format!("Restoring {}.", deployment.version))
                     .await;
                 self.advance(&application, id, Preparing, Starting).await?;
-                image_id
+                version
             }
             None => {
-                let image_id = self.build(&application, id, log).await?;
+                let version = self.build(&application, id, log).await?;
                 self.advance(&application, id, Built, Starting).await?;
-                image_id
+                version
             }
         };
 
@@ -249,15 +267,31 @@ impl DeploymentEngine {
             .environment(application.id)
             .await
             .map_err(environment_failure)?;
-        self.runtime
-            .start_application(&container_for(
-                &application,
-                id,
-                image_id,
-                application.port,
-                &environment,
-            ))
-            .await?;
+        let mut kept_services = Vec::new();
+        if let Some(compose) = &version.compose {
+            kept_services = data_services(&Release::read(compose)?.stack(&environment)?);
+            let start = StackStart {
+                application: &application,
+                deployment_id: id,
+                compose,
+                port: application.port,
+                only_missing: false,
+            };
+            if let Err(failure) = self.start_stack(&start, &environment).await {
+                self.write_application_logs(id, log).await?;
+                return Err(failure);
+            }
+        } else {
+            self.runtime
+                .start_application(&container_for(
+                    &application,
+                    id,
+                    version.image_id,
+                    application.port,
+                    &environment,
+                ))
+                .await?;
+        }
         self.database
             .save_environment_revision(id, environment.revision)
             .await
@@ -272,6 +306,12 @@ impl DeploymentEngine {
         ))
         .await;
         self.wait_until_healthy(&application, id, log).await?;
+        if version.compose.is_some()
+            && let Err(failure) = self.require_running_services(id).await
+        {
+            self.write_application_logs(id, log).await?;
+            return Err(failure);
+        }
 
         self.advance(&application, id, HealthChecking, SwitchingTraffic)
             .await?;
@@ -279,7 +319,7 @@ impl DeploymentEngine {
         self.switch_traffic(&application, id).await?;
         self.changed(&application, id);
         log.write("Traffic switched to the new version.").await;
-        self.retire(application.live_deployment_id, log).await;
+        self.retire(&application, &kept_services, log).await;
         Ok(())
     }
 
@@ -288,7 +328,7 @@ impl DeploymentEngine {
         application: &ApplicationRecord,
         id: DeploymentId,
         log: &DeploymentLog,
-    ) -> Result<String, Failure> {
+    ) -> Result<BuiltVersion, Failure> {
         let token = self.open_repository(&application.repository).await?;
         let built = self.build_with(application, id, token.as_ref(), log).await;
         if let Some(token) = &token {
@@ -303,7 +343,7 @@ impl DeploymentEngine {
         id: DeploymentId,
         token: Option<&AccessToken>,
         log: &DeploymentLog,
-    ) -> Result<String, Failure> {
+    ) -> Result<BuiltVersion, Failure> {
         use DeploymentStatus::{Building, Built, Preparing};
         let commit = self
             .github
@@ -324,22 +364,27 @@ impl DeploymentEngine {
         .await;
 
         self.advance(application, id, Preparing, Building).await?;
-        let image_id = self
-            .runtime
-            .build(BuildRequest {
-                deployment_id: id,
-                clone_url: self.github.clone_url(&application.repository),
-                access_token: token.map(|token| token.expose().to_owned()),
-                commit,
-                log: log.sender(),
-            })
+        let environment = self
+            .environment(application.id)
+            .await
+            .map_err(environment_failure)?;
+        let source = BuildSource {
+            deployment_id: id,
+            clone_url: self.github.clone_url(&application.repository),
+            access_token: token.map(|token| token.expose().to_owned()),
+            commit,
+            secrets: environment.secrets(),
+            log: log.sender(),
+        };
+        let version = self
+            .build_version(application, &source, &environment, log)
             .await?;
         self.database
-            .save_image(id, &image_id)
+            .save_image(id, &version.image_id, version.compose.as_deref())
             .await
             .map_err(storage_failure)?;
         self.advance(application, id, Building, Built).await?;
-        Ok(image_id)
+        Ok(version)
     }
 
     async fn wait_until_healthy(
@@ -382,10 +427,19 @@ impl DeploymentEngine {
             }
             sleep(HEALTH_INTERVAL).await;
         };
+        self.write_application_logs(id, log).await?;
+        Err(failure)
+    }
+
+    async fn write_application_logs(
+        &self,
+        id: DeploymentId,
+        log: &DeploymentLog,
+    ) -> Result<(), Failure> {
         for line in self.runtime.application_logs(id).await? {
             log.write(&format!("app | {}", line.message)).await;
         }
-        Err(failure)
+        Ok(())
     }
 
     async fn switch_traffic(
@@ -406,23 +460,35 @@ impl DeploymentEngine {
         Ok(())
     }
 
-    async fn retire(&self, previous: Option<DeploymentId>, log: &DeploymentLog) {
-        let Some(previous) = previous else {
+    async fn retire(
+        &self,
+        application: &ApplicationRecord,
+        kept_services: &[String],
+        log: &DeploymentLog,
+    ) {
+        let Some(previous) = application.live_deployment_id else {
             return;
         };
         log.write("Stopping the previous version.").await;
         sleep(DRAIN_PERIOD).await;
-        if let Err(error) = self.runtime.remove_application(previous).await {
+        let removed = async {
+            self.runtime.remove_application(previous).await?;
+            self.runtime
+                .remove_unused_services(application.id, kept_services)
+                .await
+        };
+        if let Err(error) = removed.await {
             tracing::error!(deployment = %previous, ?error, "previous version was not removed");
         }
     }
 
-    async fn discard_candidate(&self, id: DeploymentId) {
+    async fn discard_candidate(&self, application_id: ApplicationId, id: DeploymentId) {
         let discarded: Result<(), ControlError> = async {
             self.runtime.remove_build(id).await?;
             self.forget_candidate().await?;
             self.runtime.remove_application(id).await?;
-            Ok(())
+            self.runtime.discard_services(id).await?;
+            self.revive(application_id).await
         }
         .await;
         if let Err(error) = discarded {
@@ -485,6 +551,7 @@ fn routing_failure(error: ControlError) -> Failure {
         ControlError::Runtime(error) => error.into(),
         ControlError::Database(error) => storage_failure(error),
         ControlError::Environment(error) => environment_failure(error),
+        ControlError::NotStarted(failure) => failure,
     }
 }
 
