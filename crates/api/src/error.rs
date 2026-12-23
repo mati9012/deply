@@ -35,6 +35,8 @@ pub enum ApiError {
     TooManyVariables,
     DomainsUnavailable,
     ServerDomainMissing,
+    TwoFactorMissing,
+    PanelPublic,
     ManagedVariable,
     DatabaseUrlTaken,
     DatabaseBusy,
@@ -148,6 +150,16 @@ impl ApiError {
                 "server_domain_missing",
                 "Set the domain of the server first.",
             ),
+            Self::TwoFactorMissing => (
+                StatusCode::CONFLICT,
+                "two_factor_missing",
+                "Turn on two-factor login in your account first.",
+            ),
+            Self::PanelPublic => (
+                StatusCode::CONFLICT,
+                "panel_public",
+                "Make the panel private before you turn off two-factor login.",
+            ),
             Self::ManagedVariable => (
                 StatusCode::CONFLICT,
                 "managed_variable",
@@ -230,6 +242,8 @@ impl From<DatabaseError> for ApiError {
             DatabaseError::ManagedVariable => Self::ManagedVariable,
             DatabaseError::VariableTaken => Self::DatabaseUrlTaken,
             DatabaseError::DatabaseBusy => Self::DatabaseBusy,
+            DatabaseError::TwoFactorMissing => Self::TwoFactorMissing,
+            DatabaseError::PanelPublic => Self::PanelPublic,
             DatabaseError::StaleDeployment => Self::ActionUnavailable,
             other => {
                 tracing::error!(error = ?other, "database error");

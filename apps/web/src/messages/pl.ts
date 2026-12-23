@@ -385,12 +385,22 @@ export const pl: Messages = {
     server: {
       title: "Domena serwera",
       hint: (domain) =>
-        `Każda nowa aplikacja dostaje własny adres HTTPS, na przykład app.${domain}. Panel zostaje prywatny.`,
+        `Każda nowa aplikacja dostaje własny adres HTTPS, na przykład app.${domain}.`,
       ready: "Gotowa",
       save: "Zapisz domenę",
       remove: "Usuń domenę serwera",
       confirmRemove: "Usuń i ukryj aplikacje",
       removeWarning: "Wszystkie adresy w tej domenie przestaną działać.",
+    },
+    panel: {
+      public: "Panel jest publiczny",
+      publicHint: "Zalogujesz się z każdego miejsca hasłem i kodem z telefonu:",
+      private: "Panel jest prywatny",
+      privateHint: (hostname) =>
+        `Otwiera się tylko przez tunel SSH. Może być też publiczny pod ${hostname}, ale wymaga to logowania dwuskładnikowego.`,
+      account: "Twoje konto",
+      publish: "Upublicznij panel",
+      hide: "Ukryj panel",
     },
     visibility: {
       title: "Widoczność",
@@ -596,6 +606,8 @@ export const pl: Messages = {
     nothing_to_back_up: "Ta aplikacja nie zapisuje danych na wolumenach.",
     unreachable: "Deply nie odpowiada. Sprawdź połączenie.",
     invalid_credentials: "E-mail lub hasło są nieprawidłowe.",
+    two_factor_missing: "Najpierw włącz logowanie dwuskładnikowe na swoim koncie.",
+    panel_public: "Ukryj panel, zanim wyłączysz logowanie dwuskładnikowe.",
     wrong_password: "Hasło jest nieprawidłowe.",
     second_factor_required: "Podaj kod z aplikacji uwierzytelniającej.",
     invalid_second_factor: "Kod jest nieprawidłowy albo już użyty. Poczekaj na następny.",

@@ -28,6 +28,7 @@ pub struct LoginRecord {
 #[derive(Clone, Debug, FromRow)]
 pub struct ServerDomainRecord {
     pub hostname: ServerDomain,
+    pub is_panel_public: bool,
     pub found_addresses: Vec<String>,
     pub verified_at: Option<OffsetDateTime>,
 }

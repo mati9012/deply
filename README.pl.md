@@ -43,7 +43,7 @@ Potrzebujesz serwera z Ubuntu 22.04 lub nowszym, na którym nic jeszcze nie dzia
 curl -fsSL https://github.com/mati9012/deply/releases/latest/download/install.sh -o install.sh && sudo bash install.sh
 ```
 
-Skrypt sprawdza, czy wydanie zbudowało to repozytorium na GitHubie, zakłada użytkownika `deply` bez uprawnień administratora, instaluje rootless Dockera, PostgreSQL i firewall, a potem uruchamia Deply. Na końcu wypisuje, jak otworzyć panel, i kod startowy. Panel jest dostępny tylko przez tunel SSH. Jeśli aplikacje mają być publiczne, otwórz porty 80 i 443 w firewallu dostawcy.
+Skrypt sprawdza, czy wydanie zbudowało to repozytorium na GitHubie, zakłada użytkownika `deply` bez uprawnień administratora, instaluje rootless Dockera, PostgreSQL i firewall, a potem uruchamia Deply. Na końcu wypisuje, jak otworzyć panel, i kod startowy. Panel jest dostępny tylko przez tunel SSH, dopóki nie upublicznisz go w panelu, co wymaga domeny serwera i logowania dwuskładnikowego. Jeśli aplikacje mają być publiczne, otwórz porty 80 i 443 w firewallu dostawcy.
 
 Aby zaktualizować Deply, uruchom to samo polecenie. Ustawienia i dane zostają, a przed zmianą baza zapisuje się do `/home/deply/.local/state/deply/before-update.sql`. Nowy kod startowy:
 

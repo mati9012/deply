@@ -3,6 +3,7 @@ mod public;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -23,6 +24,8 @@ const LOCAL_PORT: u16 = 80;
 const UNAVAILABLE_ADDRESS: &str = "127.0.0.1:8503";
 const PUBLIC_HTTP_PORT: u16 = 8080;
 const PUBLIC_HTTPS_PORT: u16 = 443;
+const PANEL_DIRECTORY: &str = "/run/deply";
+const PANEL_UPSTREAM: &str = "unix//run/deply/panel.sock";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const UPSTREAM_DIRECTORY: &str = "/config/upstreams";
 const SAVE_UPSTREAMS: &str = r#"
@@ -52,7 +55,19 @@ pub struct Proxy {
     client: Client,
     local_port: u16,
     public: Option<PublicAccess>,
+    panel_directory: PathBuf,
     candidate_hostname: String,
+}
+
+impl Route {
+    #[must_use]
+    pub fn panel(hostname: &DomainName) -> Self {
+        Self {
+            hostname: hostname.to_string(),
+            upstream: Some(PANEL_UPSTREAM.to_owned()),
+            visibility: Visibility::Public,
+        }
+    }
 }
 
 impl Proxy {
@@ -60,6 +75,7 @@ impl Proxy {
         runtime: Arc<dyn ContainerRuntime>,
         local_port: u16,
         public: Option<PublicAccess>,
+        panel_directory: PathBuf,
     ) -> Result<Self, reqwest::Error> {
         let client = Client::builder()
             .redirect(Policy::none())
@@ -71,6 +87,7 @@ impl Proxy {
             client,
             local_port,
             public,
+            panel_directory,
             candidate_hostname: format!("{}.candidate.deply.internal", DeploymentId::generate()),
         })
     }
@@ -103,6 +120,10 @@ impl Proxy {
                     ("proxy-config".to_owned(), "/config"),
                     ("proxy-data".to_owned(), "/data"),
                 ]),
+                host_directory: self
+                    .public
+                    .is_some()
+                    .then(|| (self.panel_directory.clone(), PANEL_DIRECTORY)),
                 capabilities: vec!["NET_BIND_SERVICE".to_owned()],
                 ports,
                 ..Default::default()
@@ -149,6 +170,16 @@ impl Proxy {
     #[must_use]
     pub fn public_address(&self) -> Option<Ipv4Addr> {
         self.public.as_ref().map(|public| public.address)
+    }
+
+    #[must_use]
+    pub fn public_authority(&self, hostname: &DomainName) -> Option<String> {
+        let public = self.public.as_ref()?;
+        Some(if public.https_port == PUBLIC_HTTPS_PORT {
+            hostname.to_string()
+        } else {
+            format!("{hostname}:{}", public.https_port)
+        })
     }
 
     pub async fn certificate_expiry(&self, hostname: &DomainName) -> Option<OffsetDateTime> {

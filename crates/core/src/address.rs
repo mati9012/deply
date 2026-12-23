@@ -24,6 +24,11 @@ impl ServerDomain {
     }
 
     #[must_use]
+    pub fn panel_hostname(&self) -> Option<DomainName> {
+        self.with_label(RESERVED_LABEL)
+    }
+
+    #[must_use]
     pub fn contains(&self, hostname: &DomainName) -> bool {
         hostname
             .as_str()

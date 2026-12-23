@@ -24,6 +24,10 @@ pub enum DatabaseError {
     NothingToBackUp,
     #[error("the application has no live version")]
     NotDeployed,
+    #[error("two-factor login is off")]
+    TwoFactorMissing,
+    #[error("the panel is public")]
+    PanelPublic,
     #[error("the deployment changed state in the meantime")]
     StaleDeployment,
     #[error("another Deply server already uses this database")]

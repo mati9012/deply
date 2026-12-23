@@ -145,6 +145,7 @@ impl Stack {
             resolver: self.resolver.clone(),
             secret_key_file: self.secret_key_file(),
             backup_directory: self.backup_directory(),
+            panel_directory: std::env::temp_dir().join(&self.instance).join("panel"),
             database: format!(
                 "postgres://postgres:e2e@127.0.0.1:{}/postgres",
                 self.postgres_port

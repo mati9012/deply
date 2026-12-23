@@ -43,7 +43,7 @@ You need a server with Ubuntu 22.04 or newer that does not run anything in Docke
 curl -fsSL https://github.com/mati9012/deply/releases/latest/download/install.sh -o install.sh && sudo bash install.sh
 ```
 
-The script checks that the release was built by this repository on GitHub, creates a user `deply` without administrator rights, installs rootless Docker, PostgreSQL and the firewall, and starts Deply. At the end it prints how to open the panel and a setup code. The panel is reachable only through an SSH tunnel. Open ports 80 and 443 in the firewall of your provider if you want public applications.
+The script checks that the release was built by this repository on GitHub, creates a user `deply` without administrator rights, installs rootless Docker, PostgreSQL and the firewall, and starts Deply. At the end it prints how to open the panel and a setup code. The panel is reachable only through an SSH tunnel until you make it public in the panel, which needs a server domain and two-factor login. Open ports 80 and 443 in the firewall of your provider if you want public applications.
 
 Run the same command to update. Settings and data stay, and the database is saved to `/home/deply/.local/state/deply/before-update.sql` first. For a new setup code:
 
@@ -99,6 +99,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | POST | `/api/v1/auth/logout` | Sign out |
 | GET | `/api/v1/auth/session` | Current session |
 | POST | `/api/v1/auth/two-factor` | Start two-factor login; `/confirm` turns it on, `/disable` turns it off |
+| PUT | `/api/v1/server/panel` | Make the panel public or private |
 | GET, POST | `/api/v1/projects` | List and create projects |
 | GET, POST | `/api/v1/projects/{id}/apps` | List and create applications |
 | GET | `/api/v1/apps` | All applications with status, usage and latest deployment |
