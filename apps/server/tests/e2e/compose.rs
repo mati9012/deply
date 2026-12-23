@@ -257,6 +257,8 @@ async fn a_stack_is_isolated_and_keeps_its_data() -> Result<()> {
             StatusCode::NO_CONTENT
         );
         assert_eq!(stack.visit_when_ready(&hostname, "/").await?, "v3");
+        wait_until_retired(&stack, 3, 1).await?;
+        assert_known_by_own_address(&database, &container(&stack, "app", "-worker")?)?;
 
         let restored = owner
             .start_deployment(&format!("/api/v1/deployments/{first_id}/restore"))
@@ -345,6 +347,10 @@ fn assert_isolated(stack: &Stack, main: &str, database: &str, worker: &str) -> R
     for name in ["db", "shop-db"] {
         docker(&["exec", worker, "nc", "-z", name, "5432"])?;
     }
+    assert_known_by_own_address(database, worker)
+}
+
+fn assert_known_by_own_address(database: &str, worker: &str) -> Result<()> {
     let addresses = docker(&["exec", database, "hostname", "-i"])?;
     let own_address = addresses.split_whitespace().next().context("no address")?;
     docker(&[

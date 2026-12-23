@@ -281,9 +281,12 @@ impl DockerRuntime {
         let revision = revision(service);
         let existing = optional(self.docker.inspect_container(&name, None).await)?;
         let joins_networks = own_namespace(service).is_none();
-        if existing.is_some_and(|container| label(&container, REVISION_LABEL) == Some(&revision)) {
-            if joins_networks {
-                self.join(&name, &network, Vec::new()).await?;
+        let starts_alone = joins_networks && self.starts_alone(service);
+        let current =
+            existing.filter(|container| label(container, REVISION_LABEL) == Some(&revision));
+        if let Some(container) = current {
+            if starts_alone && !is_running(&container) {
+                self.leave_networks(&name, &container, &home).await?;
             }
         } else {
             self.stop(&name, DATA_STOP_TIMEOUT_SECONDS).await?;
@@ -292,11 +295,14 @@ impl DockerRuntime {
                 .await?;
             self.write_contents(&name, &service.service.contents)
                 .await?;
-            if joins_networks {
-                self.join_networks(&name, service).await?;
-            }
+        }
+        if joins_networks && !starts_alone {
+            self.join_networks(&name, service).await?;
         }
         self.docker.start_container(&name, None).await?;
+        if starts_alone {
+            self.join_networks(&name, service).await?;
+        }
         Ok(())
     }
 
@@ -324,14 +330,42 @@ impl DockerRuntime {
     }
 
     fn uses_shared_network(&self, service: &StackService) -> bool {
+        service.is_main || service.has_address || self.uses_managed_database(service)
+    }
+
+    fn uses_managed_database(&self, service: &StackService) -> bool {
         let managed_database = self.resource_name(DATABASE_SERVICE);
-        service.is_main
-            || service.has_address
-            || service
-                .service
-                .environment
-                .values()
-                .any(|value| value.contains(&managed_database))
+        service
+            .service
+            .environment
+            .values()
+            .any(|value| value.contains(&managed_database))
+    }
+
+    fn starts_alone(&self, service: &StackService) -> bool {
+        service.is_persistent() && !self.uses_managed_database(service)
+    }
+
+    async fn leave_networks(
+        &self,
+        name: &str,
+        container: &ContainerInspectResponse,
+        home: &str,
+    ) -> Result<(), RuntimeError> {
+        let networks = container
+            .network_settings
+            .as_ref()
+            .and_then(|settings| settings.networks.as_ref());
+        for network in networks.into_iter().flat_map(HashMap::keys) {
+            if network != home {
+                let request = NetworkDisconnectRequest {
+                    container: name.to_owned(),
+                    force: Some(true),
+                };
+                optional(self.docker.disconnect_network(network, request).await)?;
+            }
+        }
+        Ok(())
     }
 
     async fn join_networks(
@@ -666,12 +700,18 @@ fn label<'a>(container: &'a ContainerInspectResponse, name: &str) -> Option<&'a 
     container.config.as_ref()?.labels.as_ref()?.get(name)
 }
 
+fn is_running(container: &ContainerInspectResponse) -> bool {
+    container
+        .state
+        .as_ref()
+        .is_some_and(|state| state.running == Some(true) && state.restarting != Some(true))
+}
+
 fn service_state(container: &ContainerInspectResponse) -> ServiceState {
     let Some(state) = &container.state else {
         return ServiceState::Crashed;
     };
-    let is_running = state.running == Some(true) && state.restarting != Some(true);
-    if is_running {
+    if is_running(container) {
         return match state.health.as_ref().and_then(|health| health.status) {
             Some(HealthStatusEnum::STARTING) => ServiceState::Starting,
             Some(HealthStatusEnum::HEALTHY) => ServiceState::Healthy,
