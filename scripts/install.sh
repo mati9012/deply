@@ -7,6 +7,7 @@ readonly COSIGN_X86_64="51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c5
 readonly COSIGN_AARCH64="c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977"
 readonly DEPLY_USER="deply"
 readonly PANEL_PORT=8080
+readonly PROXY_PORT=8081
 
 fail() {
     echo "$1" >&2
@@ -64,6 +65,17 @@ find_address() {
         read -r -p "Public IPv4 address of this server (empty: no public addresses): " address < /dev/tty
     fi
     is_public "$address" || address=""
+}
+
+check_ports() {
+    local port ports=("$PANEL_PORT" "$PROXY_PORT")
+    [[ -z $address ]] || ports+=(80 443)
+    for port in "${ports[@]}"; do
+        if [[ -n $(ss -Hltn "sport = :$port") ]]; then
+            ss -Hltnp "sport = :$port" >&2
+            fail "Port $port is used by the program above. Stop it and run this script again. Nothing was installed."
+        fi
+    done
 }
 
 as_deply() {
@@ -126,6 +138,7 @@ main() {
 
     if ! id "$DEPLY_USER" > /dev/null 2>&1; then
         find_address
+        check_ports
         useradd --create-home --shell /bin/bash "$DEPLY_USER"
         install -d -m 0755 -o "$DEPLY_USER" -g "$DEPLY_USER" "/home/$DEPLY_USER/deply"
     fi
