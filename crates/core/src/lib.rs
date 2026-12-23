@@ -1,7 +1,9 @@
+mod address;
 mod deployment;
 mod id;
 mod values;
 
+pub use address::{ServerDomain, url_variable};
 pub use deployment::{DeploymentStatus, Failure, Version};
 pub use id::{
     ApplicationId, BackupId, DatabaseId, DeploymentId, DomainId, JobId, ProjectId, UserId,

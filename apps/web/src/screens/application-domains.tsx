@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
-import { type Application, type Domain, post, remove } from "../api";
+import { type Application, type Domain, post, put, remove } from "../api";
+import { DnsRecord } from "../components/dns-record";
 import { DomainInput, toHostname } from "../components/domain-input";
 import { ErrorNotice, Field, Loading } from "../components/ui";
 import { formatMoment } from "../format";
@@ -7,8 +8,6 @@ import { useLanguage, useMessages } from "../language";
 import { useAction } from "../live";
 import { useApplication } from "./application";
 import { DomainStatus, domainState, useDomains } from "./domains";
-
-const COPIED_MS = 1600;
 
 export function ApplicationDomains() {
   const { domains: texts } = useMessages();
@@ -24,7 +23,12 @@ export function ApplicationDomains() {
   return (
     <>
       {data.server_address ? (
-        <AddDomain application={application} onAdded={reload} />
+        <>
+          {data.server_domain && (
+            <Visibility application={application} hostname={data.server_domain.hostname} />
+          )}
+          <AddDomain application={application} onAdded={reload} />
+        </>
       ) : (
         <p className="notice">{texts.unavailable}</p>
       )}
@@ -38,6 +42,30 @@ export function ApplicationDomains() {
         />
       ))}
     </>
+  );
+}
+
+function Visibility({ application, hostname }: { application: Application; hostname: string }) {
+  const { domains: texts } = useMessages();
+  const { isBusy, error, run } = useAction();
+  const { is_public } = application;
+  const change = () =>
+    run(() => put(`/apps/${application.id}/visibility`, { is_public: !is_public }));
+  return (
+    <section className="card domain" aria-label={texts.visibility.title}>
+      <div className="page-header">
+        <div>
+          <h2>{is_public ? texts.visibility.public : texts.visibility.private}</h2>
+          <p className="muted">
+            {is_public ? texts.visibility.publicHint : texts.visibility.privateHint(hostname)}
+          </p>
+        </div>
+        <button type="button" className="button" disabled={isBusy} onClick={change}>
+          {is_public ? texts.visibility.hide : texts.visibility.publish}
+        </button>
+      </div>
+      {error && <ErrorNotice error={error} />}
+    </section>
   );
 }
 
@@ -157,40 +185,13 @@ function DomainCard({
             {texts.checkNow}
           </button>
         )}
-        <button type="button" className="button" disabled={isBusy} onClick={discard}>
-          {texts.remove}
-        </button>
+        {!domain.is_managed && (
+          <button type="button" className="button" disabled={isBusy} onClick={discard}>
+            {texts.remove}
+          </button>
+        )}
       </div>
     </section>
-  );
-}
-
-function DnsRecord({ hostname, address }: { hostname: string; address: string }) {
-  const { domains: texts } = useMessages();
-  const [isCopied, setCopied] = useState(false);
-  const copy = async () => {
-    await navigator.clipboard.writeText(address);
-    setCopied(true);
-    setTimeout(() => setCopied(false), COPIED_MS);
-  };
-  return (
-    <dl className="dns-record">
-      <div>
-        <dt>{texts.record.type}</dt>
-        <dd className="mono">A</dd>
-      </div>
-      <div>
-        <dt>{texts.record.name}</dt>
-        <dd className="mono">{hostname}</dd>
-      </div>
-      <div>
-        <dt>{texts.record.value}</dt>
-        <dd className="mono">{address}</dd>
-      </div>
-      <button type="button" className="button" onClick={copy}>
-        {isCopied ? texts.copied : texts.copy}
-      </button>
-    </dl>
   );
 }
 

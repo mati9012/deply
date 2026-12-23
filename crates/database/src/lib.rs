@@ -9,6 +9,7 @@ mod error;
 mod github;
 mod jobs;
 mod records;
+mod server_domain;
 mod sessions;
 
 use std::time::Duration;
@@ -30,7 +31,7 @@ pub use records::{
     ApplicationRecord, ApplicationSettings, BackupKind, BackupRecord, DatabaseRecord,
     DeploymentLogRecord, DeploymentRecord, DeploymentStageRecord, DeploymentSummary, DomainRecord,
     EnvironmentEntry, GitHubConnection, LiveApplication, NewApplication, ProjectRecord,
-    SessionRecord,
+    ServerDomainRecord, SessionRecord,
 };
 pub use sessions::NewSession;
 

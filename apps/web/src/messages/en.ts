@@ -259,6 +259,9 @@ export const en = {
     variablesHint: "Visible to anyone who can open this application.",
     secrets: "Secrets",
     secretsHint: "Encrypted on your server. You can replace a value, but not read it again.",
+    addresses: "Addresses",
+    addressesHint:
+      "Deply gives these to the application. Use them in other values, for example ${DEPLY_URL}/login. Changes work after the next deployment.",
     addVariable: "Add variable",
     addSecret: "Add secret",
     upload: "Upload .env file",
@@ -348,6 +351,27 @@ export const en = {
     mainService: "Main service",
     opens: (service: string) => `Opens ${service}`,
     description: "Addresses of your applications on the internet.",
+    server: {
+      title: "Server domain",
+      hint: (domain: string) =>
+        `Every new application gets its own HTTPS address, such as app.${domain}. The panel stays private.`,
+      ready: "Ready",
+      save: "Save domain",
+      remove: "Remove server domain",
+      confirmRemove: "Remove and hide the applications",
+      removeWarning: "Every address under this domain stops working.",
+    },
+    visibility: {
+      title: "Visibility",
+      public: "Public",
+      publicHint: "Anyone on the internet can open the address under the server domain.",
+      private: "Not public",
+      privateHint: (domain: string) =>
+        `No address under ${domain}. Domains added below still work.`,
+      publish: "Make public",
+      hide: "Hide from the internet",
+      onCreate: (hostname: string) => `Public at ${hostname} right after deployment`,
+    },
     address: "Address",
     terms: "Certificates come from Let's Encrypt. Adding a domain accepts its terms.",
     add: "Add domain",
@@ -536,6 +560,7 @@ export const en = {
     not_deployed: "This application has no live version yet.",
     too_many_variables: "An application can have at most 100 variables and secrets.",
     domains_unavailable: "This server has no public address set for domains.",
+    server_domain_missing: "Set the domain of the server first.",
     managed_variable:
       "This secret comes from a connected database. Disconnect the database to remove it.",
     database_url_taken: "This application already has DATABASE_URL. Remove it first.",

@@ -97,6 +97,10 @@ Wartości dostaje kontener przy uruchomieniu, a build nigdy. Po zmianie panel pr
 
 Nowa domena czeka, aż wszystkie adresy w jej DNS będą adresem tego serwera. Dopiero wtedy Caddy dowiaduje się o niej i prosi Let's Encrypt o certyfikat, więc literówka lub cudza domena nie zużywa limitów. Deply sprawdza DNS co minutę, a certyfikat potwierdza, łącząc się z Caddy i weryfikując go tak jak przeglądarka.
 
+Właściciel może ustawić jedną domenę serwera i skierować na niego `*.example.com`. Każda nowa aplikacja jest wtedy publiczna pod `app.example.com`, a usługa Compose z własnym adresem pod `api-app.example.com`. Gdy nazwę zajął inny projekt, adres zawiera też projekt: `app-project.example.com`. To zwykłe domeny, które Deply sam dodaje i usuwa, więc sprawdzanie DNS i certyfikaty działają tak samo. Aplikacje utworzone przed ustawieniem domeny zostają prywatne, dopóki właściciel ich nie upubliczni, a każdą aplikację można ukryć. Nazwy `deply` i `deply-check` są zarezerwowane. Każdy adres ma własny certyfikat, a Let's Encrypt wydaje około 50 nowych tygodniowo na zarejestrowaną domenę.
+
+Każda aplikacja dostaje swój adres w `DEPLY_URL`, a adresy usług w `DEPLY_URL_USŁUGA`. Wartości ustawione przez właściciela mogą je zawierać, na przykład `${DEPLY_URL_API}/v1`.
+
 Adresy lokalne i trasy health checków działają na osobnym porcie loopback i nie są dostępne przez porty 80 i 443. Panel zostaje na adresie loopback; otwórz go przez tunel SSH.
 
 ## Bazy danych

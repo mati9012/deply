@@ -1246,6 +1246,36 @@ input::placeholder {
   flex: 1;
 }
 
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+.address-variables {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.address-variables > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+.address-variables dd {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .dns-record {
   display: flex;
   flex-wrap: wrap;

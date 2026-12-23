@@ -114,6 +114,11 @@ pub fn router(state: ApiState) -> Router {
             "/apps/{id}",
             get(applications::find).put(applications::update),
         )
+        .route("/apps/{id}/visibility", put(applications::set_visibility))
+        .route(
+            "/server/domain",
+            put(domains::set_server_domain).delete(domains::remove_server_domain),
+        )
         .route("/apps/{id}/status", get(applications::status))
         .route("/apps/{id}/services", get(applications::services))
         .route("/apps/{id}/metrics", get(applications::metrics))

@@ -187,9 +187,15 @@ RUN mkdir"
         .as_array()
         .context("no environment")?;
     assert!(environment.iter().all(|entry| {
-        entry
-            .as_str()
-            .is_some_and(|entry| entry.starts_with("PORT=") || entry.starts_with("PATH="))
+        entry.as_str().is_some_and(|entry| {
+            entry.starts_with("PORT=")
+                || entry.starts_with("PATH=")
+                || entry
+                    == format!(
+                        "DEPLY_URL=http://hostile.shop.localhost:{}",
+                        stack.proxy_port
+                    )
+        })
     }));
     assert_eq!(docker(&["port", hostile])?, "");
     assert_eq!(

@@ -97,6 +97,10 @@ Values are given to the container when it starts, never to the build. After a ch
 
 A new domain waits until every address in its DNS is the address of this server. Only then does Caddy learn about it and ask Let's Encrypt for a certificate, so a mistyped or foreign domain never uses up the limits. Deply checks DNS every minute and confirms the certificate by connecting to Caddy and verifying it like a browser would.
 
+The owner can set one domain for the server and point `*.example.com` to it. Every new application is then public at `app.example.com`, and a Compose service with its own address at `api-app.example.com`. If the name is taken by another project, the address also contains the project: `app-project.example.com`. These are ordinary domains that Deply adds and removes itself, so DNS checks and certificates work the same way. Applications created before the server domain stay private until the owner publishes them, and any application can be hidden. The names `deply` and `deply-check` are reserved. Each address has its own certificate, and Let's Encrypt issues about 50 new ones per registered domain each week.
+
+Every application gets its address in `DEPLY_URL`, and addresses of services in `DEPLY_URL_SERVICE`. Values set by the owner can contain them, for example `${DEPLY_URL_API}/v1`.
+
 Local addresses and health check routes are served on a separate loopback port and cannot be reached through ports 80 and 443. The panel stays on a loopback address; open it through an SSH tunnel.
 
 ## Databases

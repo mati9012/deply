@@ -1,8 +1,11 @@
+import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
-import type { Domain, DomainList } from "../api";
+import { type Domain, type DomainList, type ServerDomain, put, remove } from "../api";
+import { DnsRecord } from "../components/dns-record";
+import { DomainInput, toHostname } from "../components/domain-input";
 import { ErrorNotice, Loading } from "../components/ui";
 import { useMessages } from "../language";
-import { useResource } from "../live";
+import { useAction, useResource } from "../live";
 
 export type DomainState = "dns" | "certificate" | "live";
 
@@ -26,7 +29,8 @@ export function DomainStatus({ domain }: { domain: Domain }) {
 
 export function useDomains() {
   return useResource<DomainList>("/domains", {
-    reloadOn: (event) => event.type === "application.changed",
+    reloadOn: (event) =>
+      event.type === "application.changed" || event.type === "server_domain.changed",
   });
 }
 
@@ -41,6 +45,14 @@ export function Domains() {
       </header>
       {error && <ErrorNotice error={error} onRetry={reload} />}
       {!data && !error && <Loading />}
+      {data?.server_address && (
+        <ServerDomainCard
+          key={data.server_domain?.hostname}
+          domain={data.server_domain}
+          serverAddress={data.server_address}
+          reload={reload}
+        />
+      )}
       {data?.domains.length === 0 && (
         <p className="muted">{data.server_address ? texts.empty : texts.unavailable}</p>
       )}
@@ -79,5 +91,85 @@ export function Domains() {
         </div>
       )}
     </>
+  );
+}
+
+function ServerDomainCard({
+  domain,
+  serverAddress,
+  reload,
+}: {
+  domain: ServerDomain | null;
+  serverAddress: string;
+  reload: () => void;
+}) {
+  const { domains: texts } = useMessages();
+  const { server } = texts;
+  const [hostname, setHostname] = useState(domain?.hostname ?? "");
+  const [isConfirming, setConfirming] = useState(false);
+  const { isBusy, error, run } = useAction();
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    run(async () => {
+      await put("/server/domain", { hostname: toHostname(hostname) });
+      reload();
+    });
+  };
+  const discard = () =>
+    run(async () => {
+      await remove("/server/domain");
+      reload();
+    });
+  return (
+    <section className="card domain" aria-label={server.title}>
+      <div className="page-header">
+        <div>
+          <h2>{server.title}</h2>
+          <p className="muted">{server.hint(domain?.hostname ?? "example.com")}</p>
+        </div>
+        {domain && (
+          <span className={`strong ${domain.is_verified ? "tone-good" : "tone-warning"}`}>
+            {domain.is_verified ? server.ready : texts.state.dns}
+          </span>
+        )}
+      </div>
+      <form className="domain-form" onSubmit={save}>
+        <DomainInput
+          isRequired
+          label={server.title}
+          placeholder="example.com"
+          value={hostname}
+          onChange={setHostname}
+        />
+        <button type="submit" className="button button-primary" disabled={isBusy}>
+          {domain && toHostname(hostname) === domain.hostname ? texts.checkNow : server.save}
+        </button>
+      </form>
+      {domain && !domain.is_verified && (
+        <>
+          <p className="muted">{texts.addRecord}</p>
+          <DnsRecord hostname={`*.${domain.hostname}`} address={serverAddress} />
+          <p className="muted">
+            {domain.found_addresses.length > 0
+              ? texts.pointsElsewhere(domain.found_addresses.join(", "))
+              : texts.notFound}
+          </p>
+        </>
+      )}
+      {error && <ErrorNotice error={error} />}
+      {domain && (
+        <div className="actions">
+          {isConfirming && <p>{server.removeWarning}</p>}
+          <button
+            type="button"
+            className="button"
+            disabled={isBusy}
+            onClick={isConfirming ? discard : () => setConfirming(true)}
+          >
+            {isConfirming ? server.confirmRemove : server.remove}
+          </button>
+        </div>
+      )}
+    </section>
   );
 }

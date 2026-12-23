@@ -12,6 +12,7 @@ import { ApiError, get, type LogLine } from "./api";
 export type LiveEvent =
   | { type: "connected" }
   | { type: "application.changed"; application_id: string }
+  | { type: "server_domain.changed" }
   | { type: "database.changed"; database_id: string }
   | { type: "deployment.changed"; application_id: string; deployment_id: string }
   | { type: "deployment.log"; deployment_id: string; line: LogLine };

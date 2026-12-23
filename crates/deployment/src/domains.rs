@@ -4,12 +4,9 @@ use std::{
     time::Duration,
 };
 
-use deply_core::{ApplicationId, DomainId, DomainName, ServiceName, UserId};
+use deply_core::{ApplicationId, DomainId, DomainName, ServerDomain, ServiceName, UserId};
 use deply_database::DomainRecord;
-use tokio::{
-    net::lookup_host,
-    time::{sleep, timeout},
-};
+use tokio::{net::lookup_host, time::timeout};
 
 use crate::{ControlError, DeploymentEngine, Event};
 
@@ -89,12 +86,78 @@ impl DeploymentEngine {
         Ok(self.database.find_domain(id).await?)
     }
 
-    async fn check_addresses(&self, domain: &DomainRecord) -> Result<(), ControlError> {
+    pub async fn set_server_domain(
+        &self,
+        domain: &ServerDomain,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), ControlError> {
+        self.database.set_server_domain(domain, user_id, ip).await?;
+        self.check_server_domain().await?;
+        self.apply_addresses().await?;
+        self.events.publish(Event::ServerDomainChanged);
+        Ok(())
+    }
+
+    pub async fn remove_server_domain(
+        &self,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), ControlError> {
+        self.database.remove_server_domain(user_id, ip).await?;
+        self.apply_addresses().await?;
+        self.events.publish(Event::ServerDomainChanged);
+        Ok(())
+    }
+
+    pub async fn set_visibility(
+        &self,
+        application_id: ApplicationId,
+        is_public: bool,
+        user_id: UserId,
+        ip: IpAddr,
+    ) -> Result<(), ControlError> {
+        self.database
+            .set_visibility(application_id, is_public, user_id, ip)
+            .await?;
+        self.apply_addresses().await?;
+        self.events
+            .publish(Event::ApplicationChanged { application_id });
+        Ok(())
+    }
+
+    pub async fn apply_addresses(&self) -> Result<(), ControlError> {
+        self.refresh_routes().await?;
+        self.domains_changed.notify_one();
+        Ok(())
+    }
+
+    async fn check_server_domain(&self) -> Result<(), ControlError> {
+        let Some(server) = self.database.find_server_domain().await? else {
+            return Ok(());
+        };
+        let Some(hostname) = server.hostname.checked_hostname() else {
+            return Ok(());
+        };
+        let (found, is_verified) = self.resolve_here(&hostname).await;
+        if is_verified != server.verified_at.is_some() || found != server.found_addresses {
+            self.database
+                .save_server_domain_addresses(&server.hostname, &found, is_verified)
+                .await?;
+            self.events.publish(Event::ServerDomainChanged);
+        }
+        Ok(())
+    }
+
+    async fn resolve_here(&self, hostname: &DomainName) -> (Vec<String>, bool) {
         let expected = self.public_address().map(IpAddr::from);
-        let found = self.resolver.resolve(&domain.hostname).await;
-        let is_verified =
-            !found.is_empty() && found.iter().all(|address| Some(*address) == expected);
-        let found: Vec<String> = found.iter().map(IpAddr::to_string).collect();
+        let found = self.resolver.resolve(hostname).await;
+        let is_here = !found.is_empty() && found.iter().all(|address| Some(*address) == expected);
+        (found.iter().map(IpAddr::to_string).collect(), is_here)
+    }
+
+    async fn check_addresses(&self, domain: &DomainRecord) -> Result<(), ControlError> {
+        let (found, is_verified) = self.resolve_here(&domain.hostname).await;
         self.database
             .save_domain_addresses(domain.id, &found, is_verified)
             .await?;
@@ -118,18 +181,21 @@ impl DeploymentEngine {
                     false
                 }
             };
-            sleep(if is_waiting {
+            let interval = if is_waiting {
                 CERTIFICATE_CHECK_INTERVAL
             } else {
                 CHECK_INTERVAL
-            })
-            .await;
+            };
+            timeout(interval, self.domains_changed.notified())
+                .await
+                .ok();
         }
     }
 
     async fn check_domains(&self) -> Result<bool, ControlError> {
         let mut is_waiting = false;
         if self.public_address().is_some() {
+            self.check_server_domain().await?;
             for domain in self.database.list_domains().await? {
                 let checked = self.check_domain(domain.id).await?;
                 is_waiting |=

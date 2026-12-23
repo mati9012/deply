@@ -23,6 +23,7 @@ Deply to samodzielnie hostowana platforma wdrożeń na własny VPS. Wskazujesz r
 - Wgrywanie pliku `.env`; czyta go przeglądarka, a wartości zapisują się jako sekrety
 - Zmienne środowiskowe i zaszyfrowane sekrety, których nie da się odczytać z powrotem
 - Logi aplikacji na żywo z wyszukiwaniem i poziomami, z zamaskowanymi sekretami
+- Jedna domena serwera: każda nowa aplikacja dostaje własny adres HTTPS, na przykład `app.example.com`
 - Własne domeny ze sprawdzaniem DNS i automatycznymi certyfikatami HTTPS
 - Bazy PostgreSQL w prywatnych sieciach, z codziennymi szyfrowanymi kopiami i przywracaniem
 - CPU i pamięć każdej aplikacji i bazy z ostatniej godziny oraz zużycie serwera

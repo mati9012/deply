@@ -49,6 +49,7 @@ function CreateApplicationForm({
   const [variables, setVariables] = useState<VariableDraft[]>([]);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [domain, setDomain] = useState("");
+  const [isPublic, setPublic] = useState(true);
   const { data: domains } = useDomains();
   const [created, setCreated] = useState<Application>();
   const project = useProjectChoice({ projects, reload, isDisabled: created !== undefined });
@@ -62,6 +63,7 @@ function CreateApplicationForm({
     }
     const application = await post<Application>(`/projects/${await project.save()}/apps`, {
       name,
+      is_public: isPublic,
       ...source,
     });
     setCreated(application);
@@ -87,7 +89,11 @@ function CreateApplicationForm({
     });
   };
 
-  const hostname = `${name || "app"}.${project.name || "project"}.localhost`;
+  const server = domains?.server_domain?.hostname;
+  const hostname =
+    server && isPublic
+      ? `${name || "app"}.${server}`
+      : `${name || "app"}.${project.name || "project"}.localhost`;
   return (
     <>
       <h1>{form.title}</h1>
@@ -151,6 +157,17 @@ function CreateApplicationForm({
           </FormSection>
           {domains?.server_address && (
             <FormSection title={messages.domains.singular} hint={messages.domains.formHint}>
+              {server && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    disabled={created !== undefined}
+                    checked={isPublic}
+                    onChange={(event) => setPublic(event.target.checked)}
+                  />
+                  {messages.domains.visibility.onCreate(`${name || "app"}.${server}`)}
+                </label>
+              )}
               <DomainInput isRequired={false} value={domain} onChange={setDomain} />
             </FormSection>
           )}

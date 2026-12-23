@@ -33,6 +33,8 @@ const DEFAULT_CPU_MILLIS: i32 = 1000;
 #[serde(deny_unknown_fields)]
 pub struct ApplicationRequest {
     name: Slug,
+    #[serde(default = "public_by_default")]
+    is_public: bool,
     repository: RepositoryName,
     branch: BranchName,
     port: NonZeroU16,
@@ -45,6 +47,16 @@ pub struct ApplicationRequest {
     main_service: Option<ServiceName>,
     #[serde(default)]
     addresses: ServiceAddresses,
+}
+
+const fn public_by_default() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VisibilityRequest {
+    is_public: bool,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +213,7 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<ApplicationResponse>), ApiError> {
     let application = NewApplication {
         project_id,
+        is_public: request.is_public,
         name: request.name,
         settings: SettingsRequest {
             repository: request.repository,
@@ -220,6 +233,7 @@ pub async fn create(
         .database
         .create_application(&application, session.user_id, address.ip())
         .await?;
+    state.engine.apply_addresses().await?;
     Ok((
         StatusCode::CREATED,
         Json(ApplicationResponse::new(created, &state)),
@@ -245,7 +259,25 @@ pub async fn update(
         .database
         .update_application(id, &request.try_into()?, session.user_id, address.ip())
         .await?;
+    state.engine.apply_addresses().await?;
     Ok(Json(ApplicationResponse::new(updated, &state)))
+}
+
+pub async fn set_visibility(
+    State(state): State<ApiState>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Extension(session): Extension<SessionRecord>,
+    PathId(id): PathId<ApplicationId>,
+    JsonBody(request): JsonBody<VisibilityRequest>,
+) -> Result<StatusCode, ApiError> {
+    if request.is_public && state.database.find_server_domain().await?.is_none() {
+        return Err(ApiError::ServerDomainMissing);
+    }
+    state
+        .engine
+        .set_visibility(id, request.is_public, session.user_id, address.ip())
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn status(

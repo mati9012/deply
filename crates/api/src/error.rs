@@ -28,6 +28,7 @@ pub enum ApiError {
     NotStarted(String),
     TooManyVariables,
     DomainsUnavailable,
+    ServerDomainMissing,
     ManagedVariable,
     DatabaseUrlTaken,
     DatabaseBusy,
@@ -105,6 +106,11 @@ impl ApiError {
                 StatusCode::CONFLICT,
                 "domains_unavailable",
                 "Set DEPLY_SERVER_ADDRESS to the public address of this server to use domains.",
+            ),
+            Self::ServerDomainMissing => (
+                StatusCode::CONFLICT,
+                "server_domain_missing",
+                "Set the domain of the server first.",
             ),
             Self::ManagedVariable => (
                 StatusCode::CONFLICT,
