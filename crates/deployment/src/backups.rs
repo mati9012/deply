@@ -1,6 +1,8 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
 use deply_core::{BackupId, DatabaseId};
@@ -9,13 +11,18 @@ use deply_runtime::{RuntimeError, database_service};
 use deply_secrets::SealingFailed;
 use tokio::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy, duplex, empty, sink},
+    io::{
+        AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, copy, duplex, empty, sink,
+    },
     try_join,
 };
 
+use uuid::Uuid;
+
 use crate::{DeploymentEngine, EnvironmentError, Event};
 
-const CHUNK_BYTES: usize = 1024 * 1024;
+pub(crate) const FAILURE_DELAY: Duration = Duration::from_secs(10);
+pub(crate) const CHUNK_BYTES: usize = 1024 * 1024;
 const SEAL_BYTES: usize = 40;
 const OWNER_ONLY_FILE: u32 = 0o600;
 const OWNER_ONLY_DIRECTORY: u32 = 0o700;
@@ -53,7 +60,7 @@ COMMIT;
 ";
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum BackupError {
+pub enum BackupError {
     #[error(transparent)]
     Database(#[from] DatabaseError),
     #[error(transparent)]
@@ -77,18 +84,46 @@ impl DeploymentEngine {
         self.database_changed(id);
         size?;
         for expired in self.database.list_expired_backups(id).await? {
-            match fs::remove_file(self.backup_file(id, expired)).await {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-                _ => self.database.forget_backup(expired).await?,
-            }
+            self.delete_backup_file(id.0, expired).await?;
+            self.database.forget_backup(expired).await?;
         }
         Ok(())
     }
 
     async fn create_backup(&self, backup: &BackupRecord) -> Result<i64, BackupError> {
-        let path = self.backup_file(backup.database_id, backup.id);
+        let service = database_service(backup.database_id);
+        let (mut writer, reader) = duplex(CHUNK_BYTES);
+        let dump = async move {
+            self.runtime
+                .execute(&service, &DUMP, &mut empty(), &mut writer)
+                .await?;
+            Ok(())
+        };
+        self.write_backup(backup.database_id.0, backup.id, reader, dump)
+            .await
+    }
+
+    pub(crate) async fn delete_backup_file(
+        &self,
+        owner: Uuid,
+        id: BackupId,
+    ) -> Result<(), BackupError> {
+        match fs::remove_file(self.backup_file(owner, id)).await {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) async fn write_backup(
+        &self,
+        owner: Uuid,
+        id: BackupId,
+        reader: DuplexStream,
+        dump: impl Future<Output = Result<(), BackupError>> + Send,
+    ) -> Result<i64, BackupError> {
+        let path = self.backup_file(owner, id);
         let unfinished = path.with_extension("partial");
-        let written = self.dump(backup, &unfinished).await;
+        let written = self.write_encrypted(id, &unfinished, reader, dump).await;
         if written.is_ok() {
             fs::rename(&unfinished, &path).await?;
         } else {
@@ -97,7 +132,13 @@ impl DeploymentEngine {
         written
     }
 
-    async fn dump(&self, backup: &BackupRecord, path: &Path) -> Result<i64, BackupError> {
+    async fn write_encrypted(
+        &self,
+        id: BackupId,
+        path: &Path,
+        mut reader: DuplexStream,
+        dump: impl Future<Output = Result<(), BackupError>> + Send,
+    ) -> Result<i64, BackupError> {
         if let Some(directory) = path.parent() {
             DirBuilder::new()
                 .recursive(true)
@@ -112,15 +153,7 @@ impl DeploymentEngine {
             .mode(OWNER_ONLY_FILE)
             .open(path)
             .await?;
-        let service = database_service(backup.database_id);
-        let (mut writer, mut reader) = duplex(CHUNK_BYTES);
-        let dump = async move {
-            self.runtime
-                .execute(&service, &DUMP, &mut empty(), &mut writer)
-                .await?;
-            Ok::<_, BackupError>(())
-        };
-        let ((), size) = try_join!(dump, self.encrypt(backup.id, &mut reader, &mut file))?;
+        let ((), size) = try_join!(dump, self.encrypt(id, &mut reader, &mut file))?;
         file.sync_all().await?;
         Ok(size)
     }
@@ -130,12 +163,12 @@ impl DeploymentEngine {
         id: DatabaseId,
         backup_id: BackupId,
     ) -> Result<(), BackupError> {
-        self.decrypt(id, backup_id, &mut sink()).await?;
+        self.decrypt(id.0, backup_id, &mut sink()).await?;
         self.administer(id, PREPARE_RESTORE).await?;
         let service = database_service(id);
         let (mut writer, mut reader) = duplex(CHUNK_BYTES);
         let read = async move {
-            self.decrypt(id, backup_id, &mut writer).await?;
+            self.decrypt(id.0, backup_id, &mut writer).await?;
             Ok::<_, BackupError>(())
         };
         let load = async {
@@ -171,13 +204,39 @@ impl DeploymentEngine {
         Ok(size)
     }
 
-    async fn decrypt(
+    pub(crate) async fn decrypt(
         &self,
-        database_id: DatabaseId,
+        owner: Uuid,
         id: BackupId,
         writer: &mut (impl AsyncWrite + Unpin),
     ) -> Result<(), BackupError> {
-        let mut file = File::open(self.backup_file(database_id, id)).await?;
+        let file = File::open(self.backup_file(owner, id)).await?;
+        self.decrypt_file(file, id, writer).await
+    }
+
+    pub async fn download_backup(
+        self: &Arc<Self>,
+        owner: Uuid,
+        id: BackupId,
+    ) -> Result<(DuplexStream, u64), BackupError> {
+        let file = File::open(self.backup_file(owner, id)).await?;
+        let size = plain_size(file.metadata().await?.len());
+        let (mut writer, reader) = duplex(CHUNK_BYTES);
+        let engine = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Err(error) = engine.decrypt_file(file, id, &mut writer).await {
+                tracing::warn!(backup = %id, ?error, "a backup was not fully downloaded");
+            }
+        });
+        Ok((reader, size))
+    }
+
+    async fn decrypt_file(
+        &self,
+        mut file: File,
+        id: BackupId,
+        writer: &mut (impl AsyncWrite + Unpin),
+    ) -> Result<(), BackupError> {
         for position in 0_u64.. {
             let sealed = read_chunk(&mut file, CHUNK_BYTES + SEAL_BYTES).await?;
             let chunk = self
@@ -191,9 +250,9 @@ impl DeploymentEngine {
         Ok(())
     }
 
-    fn backup_file(&self, database_id: DatabaseId, id: BackupId) -> PathBuf {
+    fn backup_file(&self, owner: Uuid, id: BackupId) -> PathBuf {
         self.backup_directory
-            .join(database_id.to_string())
+            .join(owner.to_string())
             .join(format!("{id}.backup"))
     }
 
@@ -206,6 +265,11 @@ async fn read_chunk(reader: &mut (impl AsyncRead + Unpin), size: usize) -> io::R
     let mut chunk = Vec::with_capacity(size);
     reader.take(size as u64).read_to_end(&mut chunk).await?;
     Ok(chunk)
+}
+
+fn plain_size(sealed: u64) -> u64 {
+    let chunks = sealed / (CHUNK_BYTES + SEAL_BYTES) as u64 + 1;
+    sealed.saturating_sub(chunks * SEAL_BYTES as u64)
 }
 
 fn chunk_context(id: BackupId, position: u64) -> String {

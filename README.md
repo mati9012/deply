@@ -26,12 +26,13 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - One domain for the server: every new application gets its own HTTPS address, such as `app.example.com`
 - Your own domains with DNS checks and automatic HTTPS certificates
 - PostgreSQL databases on private networks, with encrypted daily backups and restoring
+- Backups of Compose application data on demand, with restoring and downloading
 - CPU and memory of each application and database over the last hour, and the usage of the server
 - Recovery of applications and interrupted deployments after a restart
 
 ## Not built yet
 
-Webhooks, deleting applications and databases, backups outside the server, and the installer.
+Webhooks, deleting applications and databases, automatic backups outside the server, and the installer.
 
 ## Run it locally
 
@@ -102,6 +103,10 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | PUT, DELETE | `/api/v1/databases/{id}/apps/{application_id}` | Connect or disconnect an application |
 | POST | `/api/v1/databases/{id}/backups` | Back up now |
 | POST | `/api/v1/databases/{id}/backups/{backup_id}/restore` | Restore a backup |
+| GET | `/api/v1/databases/{id}/backups/{backup_id}/download` | Download a decrypted backup |
+| GET, POST | `/api/v1/apps/{id}/backups` | Backups of the application data, back up now |
+| POST | `/api/v1/apps/{id}/backups/{backup_id}/restore` | Restore the application data |
+| GET | `/api/v1/apps/{id}/backups/{backup_id}/download` | Download a decrypted backup |
 | POST | `/api/v1/apps/{id}/deploy` | Deploy, with an optional `Idempotency-Key` |
 | GET | `/api/v1/apps/{id}/deployments` | Deployment history |
 | GET | `/api/v1/deployments` | Recent deployments of every application |

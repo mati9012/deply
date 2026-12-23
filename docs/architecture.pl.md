@@ -113,6 +113,14 @@ Jeden proces roboczy przygotowuje bazy, tworzy kopie i je przywraca. Jego zadani
 
 Przywracanie najpierw sprawdza cały plik i wczytuje go do nowej bazy obok obecnej. Potem Deply rozłącza aplikacje, tworzy kopię obecnych danych i zamienia obie bazy w jednej transakcji. Jeśli wcześniej coś się nie uda, obecne dane zostają na miejscu.
 
+## Dane aplikacji
+
+Właściciel może na żądanie skopiować dane aplikacji Compose. Deply wstrzymuje wszystkie kontenery, które używają jej wolumenów, więc wszystkie są kopiowane z tego samego momentu, zapisuje je jako jedno archiwum `tar` zaszyfrowane tak jak kopie baz i wznawia kontenery. Kopia zawiera nazwane wolumeny aplikacji i pliki, które zapisuje ona obok pliku Compose. Nie zawiera wolumenów współdzielonych ani folderów serwera, bo mogą ich używać inne programy. Panel pokazuje, co pominięto. Kopia nie zaczyna się, gdy na dysku jest mniej wolnego miejsca, niż zajmują dane.
+
+Przywracanie sprawdza cały plik, zatrzymuje aplikację, tworzy kopię obecnych danych, zamienia zawartość wolumenów i uruchamia aplikację ponownie. Jeśli archiwum nie da się rozpakować, wracają obecne dane. Kroki są zapisane w PostgreSQL: po awarii Deply kończy przywracanie, zanim uruchomi aplikację lub nowe wdrożenie, i wznawia kontenery, które zostały wstrzymane.
+
+Właściciel może pobrać każdą kopię. Deply odszyfrowuje ją w trakcie wysyłania, więc plik otworzy się bez Deply: kopie baz czyta `pg_restore`, a kopie aplikacji `tar`.
+
 ## Zdarzenia na żywo
 
 `/api/v1/ws` wysyła zmiany wdrożeń, linie logu builda i zmiany aplikacji. Wymaga sesji i nagłówka `Origin` panelu, a po końcu sesji zamyka się w ciągu 15 sekund. Klient, który nie nadąża, jest rozłączany i wczytuje aktualny stan od nowa.

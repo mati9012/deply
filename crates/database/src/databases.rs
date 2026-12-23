@@ -153,6 +153,21 @@ impl Database {
         )
     }
 
+    pub async fn find_backup(
+        &self,
+        database_id: DatabaseId,
+        id: BackupId,
+    ) -> Result<BackupRecord, DatabaseError> {
+        Ok(sqlx::query_as(
+            "SELECT * FROM backups
+             WHERE database_id = $1 AND id = $2 AND size_bytes IS NOT NULL",
+        )
+        .bind(database_id)
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     pub async fn request_backup(
         &self,
         id: DatabaseId,

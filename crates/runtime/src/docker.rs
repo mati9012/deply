@@ -1,6 +1,7 @@
 mod build;
 mod files;
 mod stack;
+mod volumes;
 
 use std::{collections::HashMap, future::ready, path::PathBuf, pin::pin};
 
@@ -320,6 +321,7 @@ impl ContainerRuntime for DockerRuntime {
             }
             tracing::warn!("Docker runs as root; use this only for development");
         }
+        self.resume_interrupted().await?;
         self.ensure_network(&self.build_network()).await?;
         self.ensure_image(build::BUILDKIT_IMAGE).await
     }
@@ -567,6 +569,24 @@ impl ContainerRuntime for DockerRuntime {
             }
         }
         self.remove_unused_networks(live).await
+    }
+
+    async fn back_up_volumes(
+        &self,
+        id: ApplicationId,
+        volumes: &[String],
+        output: &mut (dyn AsyncWrite + Send + Unpin),
+    ) -> Result<(), RuntimeError> {
+        self.read_volumes(id, volumes, output).await
+    }
+
+    async fn restore_volumes(
+        &self,
+        id: ApplicationId,
+        volumes: &[String],
+        input: &mut (dyn AsyncRead + Send + Unpin),
+    ) -> Result<(), RuntimeError> {
+        self.replace_volumes(id, volumes, input).await
     }
 
     async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError> {

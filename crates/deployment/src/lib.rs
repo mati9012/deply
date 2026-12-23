@@ -1,3 +1,4 @@
+mod application_backups;
 mod backups;
 mod control;
 mod databases;
@@ -34,6 +35,7 @@ pub use environment::EnvironmentError;
 pub use events::{Event, Events};
 pub use github::GitHubConnectionError;
 pub use log_stream::ApplicationLog;
+pub use stack::DataVolumes;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_ATTEMPTS: i32 = 3;
@@ -57,6 +59,7 @@ pub struct DeploymentEngine {
     resolver: Resolver,
     backup_directory: PathBuf,
     candidate: Mutex<Option<Candidate>>,
+    data_access: Mutex<()>,
     domains_changed: Notify,
 }
 
@@ -81,6 +84,7 @@ impl DeploymentEngine {
             resolver,
             backup_directory: vault.backup_directory,
             candidate: Mutex::new(None),
+            data_access: Mutex::new(()),
             domains_changed: Notify::new(),
         }
     }
@@ -96,7 +100,16 @@ impl DeploymentEngine {
         let live = self.database.list_live_applications().await?;
         let live_ids: Vec<DeploymentId> = live.iter().map(|live| live.deployment_id).collect();
         self.runtime.remove_leftovers(&live_ids).await?;
-        for live in live.iter().filter(|live| !live.application.is_stopped) {
+        let restoring: Vec<ApplicationId> = self
+            .database
+            .list_application_restores()
+            .await?
+            .iter()
+            .map(|restore| restore.application_id)
+            .collect();
+        for live in live.iter().filter(|live| {
+            !live.application.is_stopped && !restoring.contains(&live.application.id)
+        }) {
             if let Err(error) = self.restore(live).await {
                 tracing::error!(application = %live.application.id, ?error, "application was not restored");
             }
@@ -166,6 +179,7 @@ impl DeploymentEngine {
 
     async fn process(&self, job: ClaimedJob) {
         let id = job.deployment_id;
+        let _access = self.wait_for_data(job.application_id).await;
         let log = DeploymentLog::open(self.database.clone(), self.events.clone(), id);
         let outcome = if job.attempts > MAX_ATTEMPTS {
             Err(Failure::permanent(

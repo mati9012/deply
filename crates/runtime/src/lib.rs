@@ -45,6 +45,9 @@ impl From<RuntimeError> for Failure {
     }
 }
 
+pub const FILES_VOLUME: &str = "files";
+pub const NAMED_VOLUMES: &str = "volumes/";
+
 pub struct RuntimeConfig {
     pub instance: String,
     pub socket: PathBuf,
@@ -256,6 +259,18 @@ pub trait ContainerRuntime: Send + Sync {
     async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError>;
+    async fn back_up_volumes(
+        &self,
+        id: ApplicationId,
+        volumes: &[String],
+        output: &mut (dyn AsyncWrite + Send + Unpin),
+    ) -> Result<(), RuntimeError>;
+    async fn restore_volumes(
+        &self,
+        id: ApplicationId,
+        volumes: &[String],
+        input: &mut (dyn AsyncRead + Send + Unpin),
+    ) -> Result<(), RuntimeError>;
     async fn ensure_service(&self, service: &ServiceContainer) -> Result<(), RuntimeError>;
     async fn service_status(&self, service: &str) -> Result<ContainerStatus, RuntimeError>;
     async fn service_usage(&self, service: &str) -> Result<Option<ContainerUsage>, RuntimeError>;

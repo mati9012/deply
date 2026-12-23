@@ -3,7 +3,10 @@ use std::net::IpAddr;
 use deply_core::{ApplicationId, UserId};
 use sqlx::{Postgres, Transaction};
 
-use crate::{AuditEntry, AuditResult, Database, DatabaseError, audit::insert_audit};
+use crate::{
+    AuditEntry, AuditResult, Database, DatabaseError, application_backups::require_no_data_task,
+    audit::insert_audit,
+};
 
 pub struct ApplicationLock {
     pub(crate) transaction: Transaction<'static, Postgres>,
@@ -32,6 +35,7 @@ impl Database {
         if is_deploying {
             return Err(DatabaseError::DeploymentInProgress);
         }
+        require_no_data_task(&mut transaction, application_id).await?;
         Ok(ApplicationLock {
             transaction,
             application_id,

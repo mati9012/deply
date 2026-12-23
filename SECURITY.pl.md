@@ -46,10 +46,11 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Plik Compose może poprosić o socket Dockera, `privileged`, katalogi serwera albo sieć hosta, a Deply je da. Taka usługa odczyta dane i sekrety każdej aplikacji i samego Deply. Kto może wypchnąć zmiany na wdrażaną gałąź, może więc przejąć użytkownika, na którym działa Docker. Wdrażaj tylko repozytoria, którym ufasz.
 - Obrazy mogą pochodzić z dowolnego rejestru, więc plik Compose może skłonić Dockera do łączenia się z adresami w Twojej sieci.
 - Wartości z `configs` i `secrets` są zapisywane w kontenerze i zostają w nim do jego usunięcia.
-- Wolumeny z pliku Compose nie mają kopii zapasowych ani limitu rozmiaru i zostają na serwerze po usunięciu usługi.
+- Kopie wolumenów z pliku Compose powstają tylko na żądanie. Wolumeny nie mają limitu rozmiaru i zostają na serwerze po usunięciu usługi.
 - Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.
 - Build nie ma limitu miejsca na dysku, a stare obrazy nie są jeszcze usuwane.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.
-- Kopie leżą na tym samym serwerze co dane, więc nie pomogą po utracie całego serwera.
+- Kopie leżą na tym samym serwerze co dane, więc nie pomogą po utracie całego serwera. Pobierz te, których potrzebujesz.
+- Pobrana kopia nie jest zaszyfrowana. Zawiera wszystkie dane, także hasła i klucze zapisane przez aplikację.
 - Miejsce zajmowane przez bazy nie ma limitu.
 - Domyślne pule adresów Dockera pozwalają na około 30 sieci na serwer. Każda aplikacja i każda baza zajmuje jedną, a aplikacja z pliku Compose dwie, jeszcze jedną dla usług z danymi i jedną w czasie wdrożenia.

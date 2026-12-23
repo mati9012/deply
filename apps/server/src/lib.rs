@@ -67,6 +67,7 @@ pub async fn serve(
         () = engine.run() => Ok(()),
         () = engine.watch_domains() => Ok(()),
         () = engine.run_databases() => Ok(()),
+        () = engine.run_application_backups() => Ok(()),
         () = monitor.run() => Ok(()),
     }
 }

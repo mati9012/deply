@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { type Backup, type Database, post, request } from "../api";
+import { type Database, post, request } from "../api";
+import { BackupList } from "../components/backup-list";
 import { DatabaseState, ErrorNotice, Loading } from "../components/ui";
-import { formatGigabytes, formatMemory, formatMoment, formatPercent } from "../format";
+import { formatGigabytes, formatMemory, formatPercent } from "../format";
 import { useLanguage, useMessages } from "../language";
 import { useAction, useResource } from "../live";
 
@@ -119,7 +119,6 @@ function Connections({ database, reload }: SectionProps) {
 function Backups({ database, reload }: SectionProps) {
   const { language, messages } = useLanguage();
   const { databases: texts } = messages;
-  const [restored, setRestored] = useState<Backup>();
   const time = new Date(new Date().setUTCHours(BACKUP_HOUR_UTC, 0)).toLocaleTimeString(language, {
     hour: "2-digit",
     minute: "2-digit",
@@ -130,90 +129,14 @@ function Backups({ database, reload }: SectionProps) {
       <h2>{texts.backups}</h2>
       <p className="muted">{texts.schedule(time)}</p>
       <p className="muted">{texts.encrypted}</p>
-      {database.backups.length === 0 && <p className="muted backups-empty">{texts.noBackups}</p>}
-      <ul className="backups">
-        {database.backups.map((backup) => {
-          const moment = formatMoment(backup.created_at, language);
-          return (
-            <li key={backup.id}>
-              <div>
-                <div className="moment">{moment}</div>
-                <div className="small muted">{texts.kind[backup.kind]}</div>
-              </div>
-              {backup.size_bytes !== null ? (
-                <>
-                  <span className="muted">{formatMemory(backup.size_bytes)}</span>
-                  <button
-                    type="button"
-                    className="button"
-                    aria-label={texts.restoreFrom(moment)}
-                    disabled={database.state !== "running"}
-                    onClick={() => setRestored(backup)}
-                  >
-                    {texts.restore}
-                  </button>
-                </>
-              ) : (
-                <span className={backup.finished_at ? "tone-bad" : "tone-accent"}>
-                  {backup.finished_at ? texts.failed : texts.inProgress}
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {restored && (
-        <RestoreDialog
-          path={`/databases/${database.id}/backups/${restored.id}/restore`}
-          moment={formatMoment(restored.created_at, language)}
-          onRestored={reload}
-          onClose={() => setRestored(undefined)}
-        />
-      )}
+      <BackupList
+        path={`/databases/${database.id}/backups`}
+        backups={database.backups}
+        isReady={database.state === "running"}
+        explanation={texts.explanation}
+        onRestored={reload}
+      />
     </section>
-  );
-}
-
-function RestoreDialog({
-  path,
-  moment,
-  onRestored,
-  onClose,
-}: {
-  path: string;
-  moment: string;
-  onRestored: () => void;
-  onClose: () => void;
-}) {
-  const { databases: texts } = useMessages();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const { isBusy, error, run } = useAction();
-  useEffect(() => dialog.current?.showModal(), []);
-  const restore = () =>
-    run(async () => {
-      await post(path);
-      onRestored();
-      dialog.current?.close();
-    });
-  return (
-    <dialog ref={dialog} aria-labelledby="restore-title" onClose={onClose}>
-      <h2 id="restore-title">{texts.restoreTitle(moment)}</h2>
-      <p>{texts.explanation}</p>
-      {error && <ErrorNotice error={error} />}
-      <div className="actions dialog-actions">
-        <button type="button" className="button" onClick={() => dialog.current?.close()}>
-          {texts.keep}
-        </button>
-        <button
-          type="button"
-          className="button button-primary"
-          disabled={isBusy}
-          onClick={restore}
-        >
-          {texts.confirm}
-        </button>
-      </div>
-    </dialog>
   );
 }
 

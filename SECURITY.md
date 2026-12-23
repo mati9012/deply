@@ -46,10 +46,11 @@ The end-to-end tests check most of these by trying to break them.
 - A Compose file can ask for the Docker socket, `privileged`, server directories or the host network, and Deply grants them. Such a service can read the data and secrets of every application and of Deply. Whoever can push to the deployed branch can therefore take over the user that runs Docker. Deploy only repositories you trust.
 - Images may come from any registry, so a Compose file can make Docker call addresses in your network.
 - Values of `configs` and `secrets` are written into the container and stay there until it is removed.
-- Volumes of a Compose file are not backed up, have no size limit and stay on the server after the service is removed.
+- Volumes of a Compose file are backed up only on demand, have no size limit and stay on the server after the service is removed.
 - A Dockerfile can read the token of its own repository during the build. The token reads only that repository. After a cancelled build it is not revoked and expires within an hour.
 - Build disk usage has no quota and old images are not removed yet.
 - The attempt limit is kept in memory and counts by network address. Behind a reverse proxy, all clients would share one address.
-- Backups are stored on the same server as the data, so they do not help when the whole server is lost.
+- Backups are stored on the same server as the data, so they do not help when the whole server is lost. Download the ones you need.
+- A downloaded backup is not encrypted. It contains all the data, including passwords and keys the application stores.
 - Database storage has no quota.
 - Docker's default address pools allow about 30 networks per server. Each application and each database uses one; an application from a Compose file uses two, one more for services with data, and one more during a deployment.

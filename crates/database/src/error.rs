@@ -18,6 +18,10 @@ pub enum DatabaseError {
     VariableTaken,
     #[error("the database is not ready or is being restored")]
     DatabaseBusy,
+    #[error("the data of the application is being backed up or restored")]
+    ApplicationBusy,
+    #[error("the application keeps no data that can be backed up")]
+    NothingToBackUp,
     #[error("the application has no live version")]
     NotDeployed,
     #[error("the deployment changed state in the meantime")]

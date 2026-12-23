@@ -221,6 +221,28 @@ pub struct BackupRecord {
     pub size_bytes: Option<i64>,
 }
 
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct ApplicationBackupRecord {
+    pub id: BackupId,
+    pub application_id: ApplicationId,
+    pub kind: BackupKind,
+    #[serde(skip)]
+    pub volumes: Vec<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub finished_at: Option<OffsetDateTime>,
+    pub size_bytes: Option<i64>,
+}
+
+#[derive(FromRow)]
+pub struct ApplicationRestoreRecord {
+    pub application_id: ApplicationId,
+    pub backup_id: BackupId,
+    pub safety_backup_id: Option<BackupId>,
+    pub is_failed: bool,
+}
+
 #[derive(FromRow)]
 pub struct GitHubConnection {
     pub app_id: i64,
