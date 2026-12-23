@@ -639,6 +639,53 @@ async fn everything_in_the_file_is_accepted() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_slow_start_continues_after_the_answer() -> Result<()> {
+    let stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let cache = "test -f /data/seen && sleep 25; touch /data/seen /tmp/ready; exec sleep 600";
+    let compose = json!({
+        "services": {
+            "web": {
+                "build": ".",
+                "ports": ["3000"],
+                "depends_on": { "cache": { "condition": "service_healthy" } }
+            },
+            "cache": {
+                "build": "tools",
+                "command": ["sh", "-c", cache],
+                "tmpfs": "/tmp",
+                "volumes": ["cache:/data"],
+                "healthcheck": {
+                    "test": ["CMD", "test", "-f", "/tmp/ready"],
+                    "interval": "1s",
+                    "retries": 60
+                }
+            }
+        },
+        "volumes": { "cache": null }
+    });
+    stack.publish_files(
+        "user/shop",
+        &[
+            ("Dockerfile", &website("v1")),
+            ("tools/Dockerfile", WORKER),
+            ("compose.yml", &compose.to_string()),
+        ],
+    )?;
+    let application = create(&owner, &json!({})).await?;
+    let id = text(&application, "id")?;
+    owner.deploy_live(&id).await?;
+    let app = format!("/api/v1/apps/{id}");
+    assert_eq!(
+        owner.command(&format!("{app}/restart")).await?,
+        StatusCode::ACCEPTED
+    );
+    let hostname = text(&application, "hostname")?;
+    assert_eq!(stack.visit_when_ready(&hostname, "/").await?, "v1");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn files_that_cannot_work_stop_before_anything_starts() -> Result<()> {
     let stack = Stack::start().await?;
     let owner = stack.register().await?;

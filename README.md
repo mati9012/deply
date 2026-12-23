@@ -83,7 +83,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET, PUT | `/api/v1/apps/{id}` | Application details and settings |
 | GET | `/api/v1/apps/{id}/status` | Container state, start time and restarts |
 | GET | `/api/v1/apps/{id}/metrics` | CPU and memory over the last hour |
-| POST | `/api/v1/apps/{id}/start`, `stop`, `restart` | Control the live version |
+| POST | `/api/v1/apps/{id}/start`, `stop`, `restart` | Control the live version; 202 when it takes longer than 15 seconds |
 | GET | `/api/v1/apps/{id}/logs` | Live application logs over WebSocket |
 | GET | `/api/v1/apps/{id}/environment` | Variables, and names of secrets without their values |
 | PUT, DELETE | `/api/v1/apps/{id}/environment/{name}` | Set or remove a variable or a secret |

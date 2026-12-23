@@ -221,7 +221,8 @@ export async function request<T>(method: Method, path: string, body?: unknown): 
     throw new ApiError(0, "unreachable", "Deply is not responding.");
   }
   if (response.ok) {
-    return (response.status === 204 ? undefined : await response.json()) as T;
+    const body = await response.text();
+    return (body ? JSON.parse(body) : undefined) as T;
   }
   const details = (await response.json().catch(() => null)) as {
     error?: { code: string; message: string };
