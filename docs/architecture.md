@@ -131,6 +131,10 @@ A CPU limit above the number of cores of the server is lowered to it, so Deply a
 
 Containers are measured every 10 seconds. The last hour stays in memory and is lost when Deply restarts.
 
+## Disk space
+
+After every deployment and on start Deply removes images it built that are no longer needed. For each application it keeps the live version and the 3 versions before it; older ones stay in the history but cannot be restored. A downloaded image is removed only when a newer one took its tag and no kept version uses it. Images Deply did not build or download are never touched. A build or a download stops when less than 2 GB of disk space is free, so it cannot take the space running applications need.
+
 ## Recovery
 
 On start, Deply puts interrupted jobs back in the queue, removes unfinished containers, starts missing live applications and reloads the Caddy routes. After a reboot Docker may give a service that keeps data its addresses in a different order; Deply notices this and starts the service again on its own network first. On a server Deply runs as a systemd user service installed by `scripts/install-service.sh`. A PostgreSQL lock allows only one server per database.

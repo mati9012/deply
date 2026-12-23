@@ -82,6 +82,76 @@ async fn earlier_versions_are_restored_without_a_build() -> Result<()> {
     Ok(())
 }
 
+fn images(stack: &Stack) -> Result<usize> {
+    let filter = format!("reference={}/*", stack.instance);
+    let images = docker(&["images", "--quiet", "--filter", &filter])?;
+    Ok(images.lines().count())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_images_are_removed_and_a_full_disk_stops_builds() -> Result<()> {
+    let mut stack = Stack::start().await?;
+    let owner = stack.register().await?;
+    let application = owner.publish_application(&website("v0")).await?;
+    let id = text(&application, "id")?;
+    let hostname = text(&application, "hostname")?;
+    let mut versions = vec![text(&owner.deploy_live(&id).await?, "id")?];
+    stack.publish(
+        "user/web",
+        "FROM scratch\nADD base.tar /\nCMD [\"false\"]\n",
+    )?;
+    assert_eq!(owner.deploy(&id).await?["status"], "failed");
+    for version in 1..6 {
+        stack.publish("user/web", &website(&format!("v{version}")))?;
+        versions.push(text(&owner.deploy_live(&id).await?, "id")?);
+    }
+    let oldest = format!("/api/v1/deployments/{}", versions[0]);
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while images(&stack)? != 4 {
+        ensure!(Instant::now() < deadline, "{} images", images(&stack)?);
+        sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(owner.get(&oldest).await?["image_id"], json!(null));
+    let restore = format!("{oldest}/restore");
+    assert_eq!(owner.command(&restore).await?, StatusCode::CONFLICT);
+    let restored = owner
+        .start_deployment(&format!("/api/v1/deployments/{}/restore", versions[2]))
+        .await?;
+    let restored = owner
+        .wait_for_status(&restored, &["live", "failed"])
+        .await?;
+    assert_eq!(restored["status"], "live", "{restored}");
+    assert_eq!(stack.visit(&hostname, "/").await?.1, "v2");
+    let cookie = owner.cookie.clone();
+
+    let proxy = format!("{}-proxy", stack.instance);
+    let replaced = docker(&["commit", &proxy])?;
+    let foreign = docker(&["commit", "--message", "foreign", &proxy])?;
+    stack.crash_server().await?;
+    stack.query(&format!(
+        "UPDATE deployments SET compose = '{{\"images\": {{\"db\": \"{replaced}\"}}}}'
+         WHERE id = '{}'",
+        versions[0]
+    ))?;
+    stack.minimum_free_bytes = u64::MAX;
+    stack.start_server().await?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while docker(&["image", "inspect", &replaced]).is_ok() {
+        ensure!(Instant::now() < deadline, "the replaced image is kept");
+        sleep(Duration::from_millis(200)).await;
+    }
+    docker(&["rmi", &foreign])?;
+    let owner = Owner {
+        stack: &stack,
+        cookie,
+    };
+    let refused = owner.deploy(&id).await?;
+    assert_eq!(refused["failure_code"], "disk_full");
+    assert_eq!(stack.visit(&hostname, "/").await?.1, "v2");
+    assert_eq!(images(&stack)?, 4);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelled_deployments_leave_nothing_behind() -> Result<()> {
     let stack = Stack::start().await?;

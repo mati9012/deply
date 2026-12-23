@@ -85,7 +85,9 @@ function HistoryAction({
     case "live":
       return <span className="muted">{messages.history.servingTraffic}</span>;
     case "successful":
-      return (
+      return deployment.image_id === null ? (
+        <span className="muted">{messages.history.removed}</span>
+      ) : (
         <button type="button" className="button" onClick={() => onRestore(deployment)}>
           {messages.history.restore}
         </button>

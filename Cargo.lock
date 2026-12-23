@@ -710,6 +710,7 @@ dependencies = [
  "hex",
  "serde",
  "sha2",
+ "sysinfo",
  "tar",
  "thiserror",
  "time",

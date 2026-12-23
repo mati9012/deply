@@ -140,7 +140,7 @@ async fn run<T, F: Future<Output = Result<T, RuntimeError>>>(
     let body = sandbox(runtime, source, command);
     let result = timeout(
         BUILD_TIMEOUT,
-        run_sandbox(runtime, &container, body, source, consume),
+        runtime.within_disk_space(run_sandbox(runtime, &container, body, source, consume)),
     )
     .await
     .unwrap_or_else(|_| {

@@ -52,6 +52,7 @@ pub struct RuntimeConfig {
     pub instance: String,
     pub socket: PathBuf,
     pub allows_rootful_docker: bool,
+    pub minimum_free_bytes: u64,
 }
 
 pub struct BuildSource {
@@ -259,6 +260,11 @@ pub trait ContainerRuntime: Send + Sync {
     async fn remove_build(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_application(&self, id: DeploymentId) -> Result<(), RuntimeError>;
     async fn remove_leftovers(&self, live: &[DeploymentId]) -> Result<(), RuntimeError>;
+    async fn remove_unused_images(
+        &self,
+        used: &[String],
+        replaced: &[String],
+    ) -> Result<(), RuntimeError>;
     async fn back_up_volumes(
         &self,
         id: ApplicationId,

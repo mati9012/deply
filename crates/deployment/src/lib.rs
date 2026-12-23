@@ -118,6 +118,7 @@ impl DeploymentEngine {
     }
 
     pub async fn run(&self) {
+        self.remove_old_images().await;
         loop {
             match self.database.claim_job().await {
                 Ok(Some(job)) => self.process(job).await,
@@ -127,6 +128,19 @@ impl DeploymentEngine {
                     sleep(POLL_INTERVAL).await;
                 }
             }
+        }
+    }
+
+    async fn remove_old_images(&self) {
+        let removed: Result<(), ControlError> = async {
+            self.database.forget_old_images().await?;
+            let used = self.database.list_used_images().await?;
+            let replaced = self.database.list_replaced_images().await?;
+            Ok(self.runtime.remove_unused_images(&used, &replaced).await?)
+        }
+        .await;
+        if let Err(error) = removed {
+            tracing::error!(?error, "old images were not removed");
         }
     }
 
@@ -226,6 +240,7 @@ impl DeploymentEngine {
             tracing::error!(deployment = %id, ?error, "could not record the deployment result");
         }
         log.close().await;
+        self.remove_old_images().await;
         self.events.publish(Event::DeploymentChanged {
             application_id: job.application_id,
             deployment_id: id,
