@@ -16,12 +16,15 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | --- | --- |
 | Taking over a fresh server | Registration needs a 60-bit code created on the server. It works once, for 10 minutes and 5 attempts. The API listens only on a loopback address. |
 | Password theft and guessing | Argon2id, 10 attempts per minute per address, the same work for unknown emails. Changing the password needs the current one and, with two-factor login, a code. It ends every other session. `deply reset-password` works only on the server |
-| Login with a stolen password | Optional two-factor login with codes from an authenticator app. A code works once, the whole account allows 10 tries in 15 minutes, and turning it on ends the other sessions |
+| Login with a stolen password | Optional two-factor login with codes from an authenticator app. A code works once, each account allows 10 tries in 15 minutes, and turning it on ends the other sessions |
 | Session theft | Random 256-bit tokens stored as SHA-256, `__Host-` cookies with `HttpOnly`, `Secure` and `SameSite=Strict`, 24-hour idle and 7-day total limits |
 | CSRF and DNS rebinding | `Origin`, `Sec-Fetch-Site` and `Host` checks on requests |
 | Server-side request forgery | Repositories are `owner/name` on github.com only. Redirects are never followed. |
 | Access to private repositories | A private GitHub App of the owner with read-only access to chosen repositories. Its key is encrypted like application secrets. Each build gets a token for one repository, sent only to github.com, hidden in the log and revoked after the build. |
 | Theft of registry passwords | Encrypted like application secrets and never returned by the API. Each goes only to its own registry, and `RUN` steps of a build cannot see them. |
+| An account that is not the owner | The owner creates it with their own password and code. Until it turns on two-factor login, the API answers only requests about the account itself. It cannot turn two-factor login off, manage accounts, or change the server domain and the public panel |
+| GitHub of another account | Every connection belongs to one account. A repository is read with the connection of the account that chose it, and choosing another repository changes the account. Removing an account deletes its connection, and its applications read only public repositories until someone saves their settings |
+| Taking over the server from another account | An application gets access to the server only if the owner chose its repository and no other account changed its source or variables since. Deply checks this before every start. Other accounts cannot change the source and variables of an application that has such access |
 | Forged GitHub connection | A random one-time value, valid for an hour, ties the answer from GitHub to a request made in the panel |
 | Mistakes in a Compose file | The owner decides what the file may do, so this is not a boundary: see the limits below. Without extra settings a service gets a small list of capabilities and `no-new-privileges`. Paths cannot leave the repository, ports are not published, and the log names every service that gets full control of the server. The proxy is not on the network with the service names, so a service cannot take over traffic of another application by its name. |
 | Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, at most 2 CPUs, 1024 processes and 15 minutes |
@@ -52,6 +55,7 @@ The end-to-end tests check most of these by trying to break them.
 - A Dockerfile of any application can start from every private image that the saved registry logins can read.
 - Values of `configs` and `secrets` are written into the container and stay there until it is removed.
 - Volumes of a Compose file are backed up only on demand, have no size limit and stay on the server after the service is removed from the file. Deleting the application removes them.
+- Every account can see and change all applications, databases, backups and registry logins, and can read a secret by deploying code that prints it. Create accounts only for people you trust with all of them.
 - Deleting an application or a database also deletes its backups from the server. It cannot be undone. Shared volumes and folders of the server that a Compose file used stay.
 - A Dockerfile can read the token of its own repository during the build. The token reads only that repository. After a cancelled build it is not revoked and expires within an hour.
 - A build has no quota of its own. Builds and downloads of images stop when the server has less than 2 GB of free disk space.

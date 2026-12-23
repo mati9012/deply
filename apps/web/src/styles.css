@@ -1356,6 +1356,14 @@ input::placeholder {
   width: 112px;
 }
 
+.connections .stack {
+  flex: 1 1 100%;
+}
+
+.connections .stack .button {
+  width: auto;
+}
+
 .backups {
   padding: 0;
 }

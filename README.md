@@ -48,6 +48,7 @@ The screenshots show the real panel with sample data. `npm --prefix apps/web run
 
 - Rootless Docker, builds in disposable unprivileged containers with CPU, memory and time limits
 - A panel that is private by default and can be public only with two-factor login
+- Accounts for people you trust, with required two-factor login and their own GitHub connection
 - A firewall that keeps applications away from private networks and cloud metadata
 - An audit log, and releases verified against the workflow that built them
 
@@ -74,8 +75,21 @@ sudo -iu deply bash -c 'set -a; . ~/deply/.env; ~/.local/bin/deply setup'
 | Command | Purpose |
 | --- | --- |
 | `setup` | A new setup code for a server without an owner |
-| `reset-password` | A new password when you forgot yours |
-| `reset-two-factor` | Turns off two-factor login when you lost your phone, and makes the panel private |
+| `reset-password` | A new password when the owner forgot theirs |
+| `reset-two-factor` | Turns off two-factor login of the owner after a lost phone, and makes the panel private |
+
+## Accounts
+
+The owner can let other people into the panel under **Accounts**. You choose the email and the first password and pass them on yourself. The person has to turn on two-factor login before the panel shows anything.
+
+| | Owner | Other accounts |
+| --- | --- | --- |
+| Applications, secrets, databases, backups, registries | Everything | Everything |
+| GitHub | Own connection | Own connection, never the one of the owner |
+| Compose files that ask for access to the server | Yes | No |
+| Accounts, server domain, public panel | Yes | No |
+
+When you remove an account, the person loses access right away and their applications keep running. If they lose their phone or password, remove the account and create it again.
 
 ## Before production
 
@@ -90,7 +104,7 @@ Deply is young and has one maintainer, so plan for the day something goes wrong:
 - **Hide unfinished applications.** With a server domain, new applications are public as soon as they are deployed.
 - **Watch your applications from outside.** Deply shows their state in the panel but does not send alerts, so point an uptime monitor at their addresses.
 
-Deply runs on one server with one owner account. It has no teams, no automatic backups outside the server and no alerts. [Security](SECURITY.md#known-limits) lists every known limit.
+Deply runs on one server. Every account sees all applications: there are no permissions per project, no automatic backups outside the server and no alerts. [Security](SECURITY.md#known-limits) lists every known limit.
 
 ## Run it locally
 
@@ -141,6 +155,8 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | GET | `/api/v1/auth/session` | Current session |
 | POST | `/api/v1/auth/two-factor` | Start two-factor login; `/confirm` turns it on, `/disable` turns it off |
 | PUT | `/api/v1/auth/password` | Change the password and sign out other sessions |
+| GET, POST | `/api/v1/accounts` | List and create accounts; owner only |
+| DELETE | `/api/v1/accounts/{id}` | Remove an account; owner only |
 | PUT | `/api/v1/server/panel` | Make the panel public or private |
 | GET, POST | `/api/v1/projects` | List and create projects |
 | GET, POST | `/api/v1/projects/{id}/apps` | List and create applications |
@@ -177,7 +193,7 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | POST | `/api/v1/deployments/{id}/cancel` | Cancel before traffic is switched |
 | POST | `/api/v1/deployments/{id}/restore` | Deploy this version again without a build |
 | GET | `/api/v1/deployments/{id}/logs?after=0` | Deployment log |
-| GET, POST, DELETE | `/api/v1/github` | The GitHub connection: show, finish, remove |
+| GET, POST, DELETE | `/api/v1/github` | The GitHub connection of your account: show, finish, remove |
 | POST | `/api/v1/github/registration` | Start connecting GitHub |
 | GET | `/api/v1/github/repositories` | Repositories Deply can read |
 | GET, PUT | `/api/v1/registries` | List and save logins to private image registries |

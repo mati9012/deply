@@ -18,12 +18,12 @@ use crate::harness::{
 const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
 const PASSWORD: &str = "/api/v1/auth/password";
-const SESSION: &str = "/api/v1/auth/session";
+pub const SESSION: &str = "/api/v1/auth/session";
 const PROJECTS: &str = "/api/v1/projects";
-const TWO_FACTOR: &str = "/api/v1/auth/two-factor";
-const CONFIRM: &str = "/api/v1/auth/two-factor/confirm";
+pub const TWO_FACTOR: &str = "/api/v1/auth/two-factor";
+pub const CONFIRM: &str = "/api/v1/auth/two-factor/confirm";
 pub const DISABLE: &str = "/api/v1/auth/two-factor/disable";
-const WRONG_PASSWORD: &str = "wrong horse battery staple";
+pub const WRONG_PASSWORD: &str = "wrong horse battery staple";
 
 fn registration(code: &str) -> Value {
     json!({ "setup_code": code, "email": OWNER_EMAIL, "password": OWNER_PASSWORD })

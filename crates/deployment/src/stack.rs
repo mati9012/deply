@@ -18,7 +18,9 @@ use deply_runtime::{
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, sleep};
 
-use crate::{ControlError, DeploymentEngine, environment::Environment, log::DeploymentLog};
+use crate::{
+    ControlError, DeploymentEngine, environment::Environment, log::DeploymentLog, storage_failure,
+};
 
 const COMPOSE_FILES: [&str; 4] = [
     "compose.yaml",
@@ -40,6 +42,12 @@ pub struct Release {
     commit: CommitSha,
     placed: Vec<ReleasedFile>,
     pub addresses: Vec<ReleasedAddress>,
+    #[serde(default = "owner_controlled_before_accounts")]
+    is_owner_controlled: bool,
+}
+
+const fn owner_controlled_before_accounts() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,9 +258,12 @@ impl DeploymentEngine {
             commit: source.commit.clone(),
             placed: Vec::new(),
             addresses: Vec::new(),
+            is_owner_controlled: application.is_owner_controlled,
         };
         let stack = self
             .read_release(application, source, &mut release, environment)
+            .await?;
+        self.require_permitted_access(application.id, &release, &stack)
             .await?;
         log.write(&format!(
             "Found {} in {}. {} gets the address.",
@@ -413,7 +424,7 @@ impl DeploymentEngine {
 
     pub(crate) async fn place_released_files(
         &self,
-        application_id: ApplicationId,
+        application: &ApplicationRecord,
         deployment_id: DeploymentId,
         release: &Release,
         log: &DeploymentLog,
@@ -421,7 +432,9 @@ impl DeploymentEngine {
         if release.placed.is_empty() {
             return Ok(());
         }
-        let token = self.open_repository(&release.repository).await?;
+        let token = self
+            .open_repository(application, &release.repository)
+            .await?;
         let source = BuildSource {
             deployment_id,
             clone_url: self.github.clone_url(&release.repository),
@@ -437,13 +450,53 @@ impl DeploymentEngine {
             .collect();
         let placed = self
             .runtime
-            .place_files(&source, application_id, &paths)
+            .place_files(&source, application.id, &paths)
             .await;
         if let Some(token) = &token {
             self.github.revoke(token).await;
         }
         placed?;
         Ok(())
+    }
+
+    pub async fn has_server_access(&self, id: ApplicationId) -> Result<bool, ControlError> {
+        let live = match self.database.find_live_application(id).await {
+            Err(DatabaseError::NotDeployed) => return Ok(false),
+            live => live?,
+        };
+        let Some(compose) = &live.compose else {
+            return Ok(false);
+        };
+        let environment = self.environment(id).await?;
+        let stack = Release::read(compose)?.stack(&environment)?;
+        Ok(!stack.server_access().is_empty())
+    }
+
+    async fn require_permitted_access(
+        &self,
+        id: ApplicationId,
+        release: &Release,
+        stack: &Stack,
+    ) -> Result<(), Failure> {
+        let access = stack.server_access();
+        if access.is_empty() {
+            return Ok(());
+        }
+        let application = self
+            .database
+            .find_application(id)
+            .await
+            .map_err(storage_failure)?;
+        if release.is_owner_controlled && application.is_owner_controlled {
+            return Ok(());
+        }
+        Err(Failure::permanent(
+            "server_access_denied",
+            format!(
+                "Only an application set up by the owner of this server can use:\n{}",
+                access.join("\n")
+            ),
+        ))
     }
 
     pub(crate) async fn start_stack(
@@ -453,6 +506,8 @@ impl DeploymentEngine {
     ) -> Result<(), Failure> {
         let release = Release::read(start.compose)?;
         let stack = release.stack(environment)?;
+        self.require_permitted_access(start.application.id, &release, &stack)
+            .await?;
         let kept = data_services(&stack);
         let running = if start.only_missing {
             self.runtime.stack_status(start.deployment_id).await?
@@ -605,7 +660,7 @@ impl DeploymentEngine {
         let release = Release::read(compose)?;
         let log = DeploymentLog::open(self.database.clone(), self.events.clone(), deployment_id);
         let placed = self
-            .place_released_files(live.application.id, deployment_id, &release, &log)
+            .place_released_files(&live.application, deployment_id, &release, &log)
             .await;
         log.close().await;
         if let Err(failure) = placed {

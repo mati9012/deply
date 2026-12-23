@@ -131,7 +131,7 @@ pub async fn reset_two_factor(config: Config, output: &mut impl Write) -> Result
     database.reset_two_factor().await?;
     writeln!(
         output,
-        "Two-factor login is off and everyone is signed out. Sign in with the password and turn it on again."
+        "Two-factor login of the owner is off and the owner is signed out. Sign in with the password and turn it on again."
     )?;
     Ok(())
 }
@@ -148,7 +148,7 @@ pub async fn reset_password(config: Config, output: &mut impl Write) -> Result<(
         .context("this server has no owner account yet")?;
     writeln!(
         output,
-        "Everyone is signed out. Sign in as {email} with this password and change it in your account:\n{password}"
+        "The owner is signed out. Sign in as {email} with this password and change it in your account:\n{password}"
     )?;
     Ok(())
 }

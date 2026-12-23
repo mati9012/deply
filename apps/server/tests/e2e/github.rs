@@ -28,7 +28,7 @@ use crate::{
 const APP_ID: i64 = 1234;
 const INSTALLATION_ID: i64 = 77;
 const REGISTRATION_CODE: &str = "registration-code";
-const PRIVATE_REPOSITORY: &str = "private/web";
+pub const PRIVATE_REPOSITORY: &str = "private/web";
 const OTHER_REPOSITORIES: usize = 100;
 
 type Answer = Result<(StatusCode, Json<Value>), StatusCode>;
@@ -264,7 +264,7 @@ async fn commit(
     Ok((StatusCode::OK, Json(body)))
 }
 
-async fn connect(owner: &Owner<'_>) -> Result<Value> {
+pub async fn connect(owner: &Owner<'_>) -> Result<Value> {
     let registration = owner
         .call(Method::POST, "/api/v1/github/registration", None)
         .await?;

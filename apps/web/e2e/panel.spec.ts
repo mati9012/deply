@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { createHmac } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import {
   EMAIL,
   PASSWORD,
+  codeAfter,
   collectProblems,
   environment,
   expectNoHorizontalOverflow,
@@ -22,19 +22,6 @@ function publish(dockerfile: string) {
   execFileSync("docker", ["exec", "--interactive", container, "publish", "user/web", "main"], {
     input: dockerfile,
   });
-}
-
-function codeAfter(secret: string, steps: number): string {
-  const bits = [...secret]
-    .map((letter) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(letter))
-    .map((value) => value.toString(2).padStart(5, "0"))
-    .join("");
-  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)));
-  const step = Buffer.alloc(8);
-  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + steps));
-  const digest = createHmac("sha1", key).update(step).digest();
-  const number = digest.readUInt32BE((digest[19] ?? 0) & 15) & 0x7fffffff;
-  return String(number % 1_000_000).padStart(6, "0");
 }
 
 test("the owner sets up the server and manages an application", async ({ page, context }) => {

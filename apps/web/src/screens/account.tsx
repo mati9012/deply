@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { type Session, post, put } from "../api";
 import { CodeInput } from "../components/code-input";
+import { LanguageSwitch } from "../components/language-switch";
 import { ErrorNotice, Field } from "../components/ui";
 import { useMessages } from "../language";
 import { useAction } from "../live";
@@ -18,28 +19,72 @@ interface AccountProps {
 
 export function Account({ session, onChange }: AccountProps) {
   const { account } = useMessages();
-  const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
-  const finish = (has_two_factor: boolean) => {
-    setEnrollment(null);
-    onChange({ ...session, has_two_factor });
-  };
   return (
     <>
       <header>
         <h1>{account.title}</h1>
         <p className="muted">{session.email}</p>
       </header>
-      <section className="card domain" aria-label={account.twoFactor}>
-        <div>
-          <h2>{session.has_two_factor ? account.on : account.off}</h2>
-          <p className="muted">{session.has_two_factor ? account.onHint : account.offHint}</p>
-        </div>
-        {session.has_two_factor && <Disable onDisabled={() => finish(false)} />}
-        {!session.has_two_factor && !enrollment && <Enroll onEnrolled={setEnrollment} />}
-        {enrollment && <Confirm enrollment={enrollment} onConfirmed={() => finish(true)} />}
-      </section>
+      <TwoFactor session={session} onChange={onChange} />
       <PasswordChange hasTwoFactor={session.has_two_factor} />
     </>
+  );
+}
+
+export function RequiredTwoFactor({
+  session,
+  onChange,
+  onSignedOut,
+}: AccountProps & { onSignedOut: () => void }) {
+  const messages = useMessages();
+  const { account } = messages;
+  const { isBusy, error, run } = useAction();
+  return (
+    <main className="page">
+      <header>
+        <h1>{account.requiredTitle}</h1>
+        <p className="muted">{account.requiredHint}</p>
+      </header>
+      <TwoFactor session={session} onChange={onChange} />
+      <div className="actions">
+        <LanguageSwitch />
+        <button
+          type="button"
+          className="button"
+          disabled={isBusy}
+          onClick={() => run(() => post("/auth/logout").then(onSignedOut))}
+        >
+          {messages.signOut}
+        </button>
+      </div>
+      {error && <ErrorNotice error={error} />}
+    </main>
+  );
+}
+
+function TwoFactor({ session, onChange }: AccountProps) {
+  const { account } = useMessages();
+  const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
+  const finish = (has_two_factor: boolean) => {
+    setEnrollment(null);
+    onChange({ ...session, has_two_factor });
+  };
+  return (
+    <section className="card domain" aria-label={account.twoFactor}>
+      <div>
+        <h2>{session.has_two_factor ? account.on : account.off}</h2>
+        <p className="muted">
+          {session.has_two_factor
+            ? session.is_owner
+              ? account.onHint
+              : account.memberHint
+            : account.offHint}
+        </p>
+      </div>
+      {session.has_two_factor && session.is_owner && <Disable onDisabled={() => finish(false)} />}
+      {!session.has_two_factor && !enrollment && <Enroll onEnrolled={setEnrollment} />}
+      {enrollment && <Confirm enrollment={enrollment} onConfirmed={() => finish(true)} />}
+    </section>
   );
 }
 
@@ -102,7 +147,7 @@ function PasswordChange({ hasTwoFactor }: { hasTwoFactor: boolean }) {
   );
 }
 
-function PasswordInput({
+export function PasswordInput({
   label,
   value,
   onChange,

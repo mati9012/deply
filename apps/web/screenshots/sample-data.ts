@@ -27,7 +27,7 @@ const SAMPLE_COUNT = 60;
 
 const ago = (seconds: number) => new Date(NOW.getTime() - seconds * 1000).toISOString();
 
-const session: Session = { email: "owner@example.com", has_two_factor: true };
+const session: Session = { email: "owner@example.com", has_two_factor: true, is_owner: true };
 
 const server: ServerUsage = {
   name: "vps-1",

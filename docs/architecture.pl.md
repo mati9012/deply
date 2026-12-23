@@ -54,7 +54,7 @@ Wdrożenie można anulować do etapu `switching_traffic`. Worker zatrzymuje buil
 
 Deply czyta plik w izolacji builda: `compose.yaml`, `compose.yml`, `docker-compose.yaml` albo `docker-compose.yml` w głównym katalogu lub ścieżkę z ustawień.
 
-Właściciel panelu jest właścicielem serwera, więc Deply przyjmuje to, o co prosi plik, także socket Dockera, katalogi serwera, `privileged` i sieć hosta. Log wymienia ustawienia bez efektu i usługi, które dostają pełną kontrolę nad serwerem.
+Właściciel panelu jest właścicielem serwera, więc w aplikacjach ustawionych przez niego Deply przyjmuje to, o co prosi plik, także socket Dockera, katalogi serwera, `privileged` i sieć hosta. Log wymienia ustawienia bez efektu i usługi, które dostają pełną kontrolę nad serwerem.
 
 | Ustawienie | Co robi Deply |
 | --- | --- |
@@ -92,6 +92,16 @@ Właściciel zapisuje dane logowania do każdego rejestru na ekranie rejestrów.
 ## Panel
 
 Panel działa pod tym samym adresem co API, z polityką dopuszczającą tylko własne skrypty, style i czcionki. Niczego nie wczytuje z innych serwerów. Ekran zakładania konta to osobny adres wypisywany przez `deply setup`, więc żadna publiczna trasa nie zdradza, czy serwer ma już właściciela.
+
+## Konta
+
+Jedno konto jest właścicielem. Właściciel zakłada inne konta, podając e-mail i pierwsze hasło. Takie konto widzi wszystkie aplikacje, bazy i rejestry, ale dopóki nie włączy logowania dwuskładnikowego, jego sesje otwierają tylko ustawienia własnego logowania. Kontami, domeną serwera i publicznym panelem zarządza tylko właściciel.
+
+Każda aplikacja pamięta dwie rzeczy: czyje połączenie z GitHubem czyta jej repozytorium i czy kontroluje ją właściciel. Wybór repozytorium wiąże aplikację z kontem, które je wybrało. Właściciel kontroluje aplikację, jeśli sam wybrał jej repozytorium i żadne inne konto nie zmieniło potem jej źródła ani zmiennych. Zapisanie ustawień przywraca mu kontrolę, ale tylko nad repozytorium, które sam wybrał.
+
+Przed każdym startem Deply wypisuje ustawienia pliku Compose, które sięgają poza aplikację: katalogi serwera, wolumeny współdzielone, sterowniki wolumenów, urządzenia, `privileged`, dodatkowe uprawnienia, słabsze `security_opt`, inne runtime oraz przestrzenie nazw serwera lub innych kontenerów. Jeśli jakieś są, a właściciel nie kontroluje aplikacji albo nie kontrolował jej przy budowaniu wersji, nic nie startuje i zostaje działająca wersja.
+
+Usunięcie konta kończy jego sesje i kasuje jego połączenie z GitHubem. Aplikacje zostają i tracą powiązanie, więc żadna sama nie przechodzi na połączenie właściciela.
 
 ## Środowisko
 
@@ -161,7 +171,7 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Reverse proxy | Caddy | Później automatyczne HTTPS, bez socketu Dockera |
 | Pierwszy start | Jednorazowy kod, tylko loopback | Nikt inny nie przejmie serwera pierwszy |
 | Źródła Git | Tylko repozytoria na github.com | Brak SSRF |
-| Prywatne repozytoria | GitHub App tworzona przez właściciela z manifestu | Sam odczyt, tylko wybrane repozytoria, bez wspólnego sekretu Deply i bez publicznej trasy |
+| Prywatne repozytoria | GitHub App tworzona przez każde konto z manifestu | Sam odczyt, tylko wybrane repozytoria, bez wspólnego sekretu Deply i bez publicznej trasy |
 | Logowanie przez GitHub | Brak | Skradzione konto GitHub nie może otwierać serwera |
 | Panel | React i Vite wbudowane w plik wykonywalny | Jeden adres, bez CORS, bez Node.js na serwerze |
 | Języki panelu | Angielski i polski | Wybór według przeglądarki, pamiętany na urządzeniu |
@@ -173,6 +183,8 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Porty 80 i 443 | `ip_unprivileged_port_start=80` ustawiane przez skrypt | Działa z rootless Dockerem bez reguł firewalla |
 | Instalacja | Jeden skrypt, który pobiera wydanie i sprawdza jego podpis Sigstore z procesu wydawania tego repozytorium | Podmieniony plik zostanie odrzucony nawet po przejęciu strony wydań |
 | Logowanie dwuskładnikowe | Kody z aplikacji uwierzytelniającej, a po zgubieniu telefonu `deply reset-two-factor` na serwerze | Właściciel zawsze ma dostęp przez SSH, więc nie trzeba pilnować kodów zapasowych |
+| Inne konta | Widzą wszystko, mają własny GitHub i wymagane logowanie dwuskładnikowe | Proste zasady dla kilku zaufanych osób, a GitHub właściciela zostaje prywatny |
+| Dostęp Compose do serwera | Tylko w aplikacjach, które kontroluje właściciel | Inaczej inne konto mogłoby odczytać każdy sekret i klucz GitHub |
 | Usuwanie | Znika wszystko, także kopie, po wpisaniu nazwy | Nic nie zajmuje dysku i nie da się odczytać po usunięciu przez właściciela |
 | Zapomniane hasło | `deply reset-password` na serwerze wypisuje losowe hasło | Działa bez e-maila i bez publicznej trasy |
 | Kopie baz | Na serwerze, zaszyfrowane kluczem sekretów | Nie potrzeba innej usługi. Nie chronią przed utratą serwera; kopie poza nim dojdą później |

@@ -69,12 +69,14 @@ impl Database {
             .execute(&mut *transaction)
             .await?;
         let user_id = UserId::generate();
-        sqlx::query("INSERT INTO users (id, email, password_hash) VALUES ($1, $2, $3)")
-            .bind(user_id)
-            .bind(email)
-            .bind(password_hash)
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::query(
+            "INSERT INTO users (id, email, password_hash, role) VALUES ($1, $2, $3, 'owner')",
+        )
+        .bind(user_id)
+        .bind(email)
+        .bind(password_hash)
+        .execute(&mut *transaction)
+        .await?;
         insert_session(&mut *transaction, user_id, &session).await?;
         insert_audit(
             &mut *transaction,
@@ -92,6 +94,7 @@ impl Database {
             user_id,
             email: email.to_string(),
             has_two_factor: false,
+            is_owner: true,
         })
     }
 
@@ -110,7 +113,8 @@ impl Database {
 
     pub async fn find_login(&self, email: &str) -> Result<Option<LoginRecord>, DatabaseError> {
         Ok(sqlx::query_as(
-            "SELECT id AS user_id, email, password_hash, sealed_two_factor_secret
+            "SELECT id AS user_id, email, password_hash, sealed_two_factor_secret,
+                    role = 'owner' AS is_owner
              FROM users WHERE email = $1",
         )
         .bind(email)
@@ -155,7 +159,8 @@ impl Database {
                AND sessions.expires_at > now()
                AND sessions.last_seen_at > $2
              RETURNING users.id AS user_id, users.email,
-                       users.sealed_two_factor_secret IS NOT NULL AS has_two_factor",
+                       users.sealed_two_factor_secret IS NOT NULL AS has_two_factor,
+                       users.role = 'owner' AS is_owner",
         )
         .bind(token_hash)
         .bind(OffsetDateTime::now_utc() - SESSION_IDLE_LIMIT)
@@ -186,7 +191,7 @@ impl Database {
             AuditEntry {
                 user_id: Some(user_id),
                 action: "auth.password",
-                resource: "owner",
+                resource: "account",
                 ip,
                 result: AuditResult::Success,
             },
@@ -197,11 +202,14 @@ impl Database {
 
     pub async fn reset_password(&self, password_hash: &str) -> Result<String, DatabaseError> {
         let mut transaction = self.pool.begin().await?;
-        let email = sqlx::query_scalar("UPDATE users SET password_hash = $1 RETURNING email")
-            .bind(password_hash)
-            .fetch_one(&mut *transaction)
-            .await?;
-        sqlx::query("DELETE FROM sessions")
+        let (user_id, email): (UserId, String) = sqlx::query_as(
+            "UPDATE users SET password_hash = $1 WHERE role = 'owner' RETURNING id, email",
+        )
+        .bind(password_hash)
+        .fetch_one(&mut *transaction)
+        .await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+            .bind(user_id)
             .execute(&mut *transaction)
             .await?;
         insert_audit(

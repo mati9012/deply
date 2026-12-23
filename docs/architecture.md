@@ -54,7 +54,7 @@ A deployment can be cancelled until `switching_traffic`. The worker stops the bu
 
 Deply reads the files inside the build sandbox: `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` in the root, or the path from the settings.
 
-The owner of the panel owns the server, so Deply accepts what the file asks for, including the Docker socket, server directories, `privileged` and host networks. The log names settings without an effect and services that get full control of the server.
+The owner of the panel owns the server, so in applications set up by the owner Deply accepts what the file asks for, including the Docker socket, server directories, `privileged` and host networks. The log names settings without an effect and services that get full control of the server.
 
 | Setting | What Deply does |
 | --- | --- |
@@ -92,6 +92,16 @@ The owner saves a login for each registry on the registries screen. The password
 ## Panel
 
 The panel is served from the same address as the API with a policy that allows only its own scripts, styles and fonts. It loads nothing from other servers. The setup screen is a separate address printed by `deply setup`, so no public route reveals whether the server already has an owner.
+
+## Accounts
+
+One account is the owner. The owner creates other accounts with an email and a first password. Such an account sees every application, database and registry, but its sessions open only its own login settings until two-factor login is on. Only the owner manages accounts, the server domain and the public panel.
+
+Each application remembers two things: whose GitHub connection reads its repository, and whether the owner controls it. Choosing a repository links the application to the account that chose it. The owner controls an application if they chose its repository and no other account changed its source or variables later. Saving the settings gives the owner control back, but only over a repository they chose.
+
+Before every start Deply lists the settings of the Compose file that reach outside the application: server directories, shared volumes, volume drivers, devices, `privileged`, extra capabilities, a weaker `security_opt`, other runtimes and namespaces of the server or other containers. If there are any and the owner does not control the application, or did not when the version was built, nothing starts and the live version stays.
+
+Removing an account ends its sessions and deletes its GitHub connection. Its applications stay and lose the link, so an application never moves to the GitHub connection of the owner by itself.
 
 ## Environment
 
@@ -161,7 +171,7 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Reverse proxy | Caddy | Automatic HTTPS later, no Docker socket needed |
 | First start | One-time code, loopback only | Nobody else can claim the server first |
 | Git sources | Repositories on github.com only | No SSRF |
-| Private repositories | A GitHub App created by the owner from a manifest | Read-only, limited to chosen repositories, no shared secret of Deply and no public route |
+| Private repositories | A GitHub App created by each account from a manifest | Read-only, limited to chosen repositories, no shared secret of Deply and no public route |
 | Signing in with GitHub | Not supported | A stolen GitHub account must not open the server |
 | Panel | React and Vite, embedded in the binary | One address, no CORS, no Node.js on the server |
 | Panel languages | English and Polish | Chosen from the browser, remembered per device |
@@ -173,6 +183,8 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Ports 80 and 443 | `ip_unprivileged_port_start=80` set by the setup script | Works with rootless Docker without firewall rules |
 | Installation | One script that downloads a release and verifies its Sigstore signature against the release workflow of this repository | A replaced file is refused even if the release page is taken over |
 | Two-factor login | Codes from an authenticator app, and `deply reset-two-factor` on the server for a lost phone | The owner always has SSH access, so there are no recovery codes to keep safe |
+| Other accounts | They see everything, with their own GitHub and required two-factor login | Simple rules for a few trusted people, and the GitHub of the owner stays private |
+| Compose access to the server | Only in applications the owner controls | Another account could otherwise read every secret and GitHub key |
 | Deleting | Everything goes, with the backups, after the name is typed | Nothing takes up the disk or stays readable after the owner deleted it |
 | Forgotten password | `deply reset-password` on the server prints a random one | Works without email and without a public route |
 | Database backups | On the server, encrypted with the secret key | No other service needed. They do not protect against losing the server; copies outside it come later |

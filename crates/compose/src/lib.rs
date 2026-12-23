@@ -2,6 +2,7 @@ mod document;
 mod interpolation;
 mod options;
 mod reader;
+mod server_access;
 mod service;
 mod sources;
 mod stack;

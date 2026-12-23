@@ -25,6 +25,7 @@ export const en = {
     databases: "Databases",
     domains: "Domains",
     registries: "Registries",
+    accounts: "Accounts",
   },
   server: {
     cpu: "CPU",
@@ -70,11 +71,36 @@ export const en = {
     codeHint: "6 digits, a new code every 30 seconds",
     confirm: "Confirm",
     disable: "Turn off",
+    memberHint:
+      "Signing in needs your password and a code from your phone. The owner of this server requires it. If you lose the phone, ask them for a new account.",
+    requiredTitle: "One more step",
+    requiredHint: "The owner of this server requires two-factor login. Turn it on to open the panel.",
     changePassword: "Change password",
     changePasswordHint: "Every other browser is signed out.",
     currentPassword: "Current password",
     newPassword: "New password",
     passwordChanged: "The password is changed.",
+  },
+  accounts: {
+    title: "Accounts",
+    description:
+      "People you let into this panel. They can see and change every application, secret and database on this server.",
+    existing: "Who has access",
+    owner: "Owner",
+    ready: "Two-factor login is on",
+    waiting: "Has not turned on two-factor login yet",
+    add: "Create account",
+    addHint:
+      "Give the person the email and password yourself. After the first login they have to turn on two-factor login. They connect their own GitHub account and cannot use yours.",
+    email: "Email",
+    firstPassword: "Password for this person",
+    yourPassword: "Your password",
+    created: (email: string) => `The account ${email} is ready.`,
+    remove: "Remove",
+    removeNamed: (email: string) => `Remove ${email}`,
+    removeWarning:
+      "This person loses access right away. Their applications keep running, but their GitHub connection is removed.",
+    confirmRemove: "Remove account",
   },
   deletion: {
     title: (name: string) => `Delete ${name}`,
@@ -275,7 +301,7 @@ export const en = {
       "You come back here and pick them from a list.",
     ],
     readOnly:
-      "Deply can only read code. The key of the app is encrypted on your server, and every build gets its own token for one repository.",
+      "This connection works only for your account. Deply can only read code. The key of the app is encrypted on your server, and every build gets its own token for one repository.",
     connect: "Connect GitHub",
     connectedTo: (owner: string) => `Connected to ${owner}`,
     available: (count: number) =>
@@ -570,6 +596,10 @@ export const en = {
       title: "The Compose file cannot be used.",
       hint: "The technical details show each service and setting to change. Nothing was started.",
     },
+    server_access_denied: {
+      title: "This Compose file asks for access to the server.",
+      hint: "The technical details show the settings. Remove them, or ask the owner to save the settings of this application with their own repository and deploy it.",
+    },
     image_unavailable: {
       title: "An image could not be downloaded.",
       hint: "Check the name and tag in the Compose file. For a private image add a login in Registries.",
@@ -649,6 +679,10 @@ export const en = {
     unreachable: "Deply is not responding. Check your connection.",
     invalid_credentials: "The email or password is wrong.",
     two_factor_missing: "Turn on two-factor login in your account first.",
+    two_factor_required: "This account needs two-factor login.",
+    owner_required: "Only the owner of this server can do this.",
+    server_access_protected:
+      "This application has access to the server, so only the owner can change its settings and variables.",
     panel_public: "Make the panel private before you turn off two-factor login.",
     wrong_password: "The password is wrong.",
     second_factor_required: "Enter the code from your authenticator app.",
@@ -670,7 +704,7 @@ export const en = {
     database_url_taken: "This application already has DATABASE_URL. Remove it first.",
     database_busy: "The database is being prepared, backed up or restored. Try again shortly.",
     database_connected: "Disconnect every application from this database first.",
-    github_connected: "This server is already connected to GitHub. Disconnect it first.",
+    github_connected: "Your account is already connected to GitHub. Disconnect it first.",
     github_registration_expired:
       "This connection was not started here or has expired. Connect again.",
     github_refused: "GitHub refused the connection. Disconnect it and connect again.",

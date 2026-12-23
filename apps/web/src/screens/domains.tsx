@@ -34,7 +34,7 @@ export function useDomains() {
   });
 }
 
-export function Domains() {
+export function Domains({ isOwner }: { isOwner: boolean }) {
   const { domains: texts, columns } = useMessages();
   const { data, error, reload } = useDomains();
   return (
@@ -45,7 +45,7 @@ export function Domains() {
       </header>
       {error && <ErrorNotice error={error} onRetry={reload} />}
       {!data && !error && <Loading />}
-      {data?.server_address && (
+      {isOwner && data?.server_address && (
         <ServerDomainCard
           key={data.server_domain?.hostname}
           domain={data.server_domain}

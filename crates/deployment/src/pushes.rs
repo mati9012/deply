@@ -28,7 +28,9 @@ impl DeploymentEngine {
     }
 
     async fn deploy_pushed(&self, application: &ApplicationRecord) -> Result<(), Failure> {
-        let token = self.open_repository(&application.repository).await?;
+        let token = self
+            .open_repository(application, &application.repository)
+            .await?;
         let resolved = self
             .github
             .resolve_commit(&application.repository, &application.branch, token.as_ref())

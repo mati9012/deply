@@ -89,6 +89,7 @@ impl Database {
     ) -> Result<(), DatabaseError> {
         let mut transaction = self.pool.begin().await?;
         change_revision(&mut transaction, id).await?;
+        withdraw_owner_control(&mut transaction, id, user_id).await?;
         if remove_entry(&mut transaction, id, name).await? == Removal::Managed {
             return Err(DatabaseError::ManagedVariable);
         }
@@ -111,6 +112,7 @@ impl Database {
     ) -> Result<(), DatabaseError> {
         let mut transaction = self.pool.begin().await?;
         change_revision(&mut transaction, id).await?;
+        withdraw_owner_control(&mut transaction, id, user_id).await?;
         match remove_entry(&mut transaction, id, name).await? {
             Removal::Removed => {}
             Removal::Managed => return Err(DatabaseError::ManagedVariable),
@@ -202,6 +204,22 @@ pub(crate) async fn change_revision(
     )
     .bind(id)
     .fetch_one(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+async fn withdraw_owner_control(
+    transaction: &mut Transaction<'_, Postgres>,
+    id: ApplicationId,
+    user_id: UserId,
+) -> Result<(), DatabaseError> {
+    sqlx::query(
+        "UPDATE applications SET is_owner_controlled = FALSE
+         WHERE id = $1 AND NOT EXISTS (SELECT FROM users WHERE id = $2 AND role = 'owner')",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(&mut **transaction)
     .await?;
     Ok(())
 }

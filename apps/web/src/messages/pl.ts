@@ -22,6 +22,7 @@ export const pl: Messages = {
   backToOverview: "Wróć do przeglądu",
   nav: { overview: "Przegląd", applications: "Aplikacje", deployments: "Wdrożenia", databases: "Bazy danych", domains: "Domeny",
     registries: "Rejestry",
+    accounts: "Konta",
   },
   server: {
     cpu: "CPU",
@@ -67,11 +68,36 @@ export const pl: Messages = {
     codeHint: "6 cyfr, co 30 sekund nowy kod",
     confirm: "Potwierdź",
     disable: "Wyłącz",
+    memberHint:
+      "Logowanie wymaga hasła i kodu z telefonu. Wymaga tego właściciel serwera. Jeśli zgubisz telefon, poproś go o nowe konto.",
+    requiredTitle: "Jeszcze jeden krok",
+    requiredHint: "Właściciel serwera wymaga logowania dwuskładnikowego. Włącz je, żeby otworzyć panel.",
     changePassword: "Zmień hasło",
     changePasswordHint: "Wszystkie inne przeglądarki zostaną wylogowane.",
     currentPassword: "Obecne hasło",
     newPassword: "Nowe hasło",
     passwordChanged: "Hasło jest zmienione.",
+  },
+  accounts: {
+    title: "Konta",
+    description:
+      "Osoby, które wpuszczasz do panelu. Widzą i mogą zmieniać wszystkie aplikacje, sekrety i bazy na tym serwerze.",
+    existing: "Kto ma dostęp",
+    owner: "Właściciel",
+    ready: "Logowanie dwuskładnikowe włączone",
+    waiting: "Nie włączono jeszcze logowania dwuskładnikowego",
+    add: "Utwórz konto",
+    addHint:
+      "Sam przekaż tej osobie e-mail i hasło. Po pierwszym logowaniu musi włączyć logowanie dwuskładnikowe. Łączy własne konto GitHub i nie może używać Twojego.",
+    email: "E-mail",
+    firstPassword: "Hasło dla tej osoby",
+    yourPassword: "Twoje hasło",
+    created: (email) => `Konto ${email} jest gotowe.`,
+    remove: "Usuń",
+    removeNamed: (email) => `Usuń ${email}`,
+    removeWarning:
+      "Ta osoba od razu straci dostęp. Jej aplikacje działają dalej, ale jej połączenie z GitHubem zniknie.",
+    confirmRemove: "Usuń konto",
   },
   deletion: {
     title: (name) => `Usuń ${name}`,
@@ -269,7 +295,7 @@ export const pl: Messages = {
       "Wrócisz tutaj i wybierzesz je z listy.",
     ],
     readOnly:
-      "Deply może tylko czytać kod. Klucz aplikacji jest zaszyfrowany na Twoim serwerze, a każdy build dostaje osobny token do jednego repozytorium.",
+      "To połączenie działa tylko dla Twojego konta. Deply może tylko czytać kod. Klucz aplikacji jest zaszyfrowany na Twoim serwerze, a każdy build dostaje osobny token do jednego repozytorium.",
     connect: "Połącz z GitHub",
     connectedTo: (owner) => `Połączono z ${owner}`,
     available: (count) =>
@@ -562,6 +588,10 @@ export const pl: Messages = {
       title: "Tego pliku Compose nie można użyć.",
       hint: "Szczegóły techniczne pokazują każdą usługę i ustawienie do zmiany. Nic nie zostało uruchomione.",
     },
+    server_access_denied: {
+      title: "Ten plik Compose prosi o dostęp do serwera.",
+      hint: "Szczegóły techniczne pokazują te ustawienia. Usuń je albo poproś właściciela, żeby zapisał ustawienia tej aplikacji z własnym repozytorium i ją wdrożył.",
+    },
     image_unavailable: {
       title: "Nie udało się pobrać obrazu.",
       hint: "Sprawdź nazwę i tag w pliku Compose. Dla prywatnego obrazu dodaj dane logowania w Rejestrach.",
@@ -641,6 +671,10 @@ export const pl: Messages = {
     unreachable: "Deply nie odpowiada. Sprawdź połączenie.",
     invalid_credentials: "E-mail lub hasło są nieprawidłowe.",
     two_factor_missing: "Najpierw włącz logowanie dwuskładnikowe na swoim koncie.",
+    two_factor_required: "To konto wymaga logowania dwuskładnikowego.",
+    owner_required: "Może to zrobić tylko właściciel serwera.",
+    server_access_protected:
+      "Ta aplikacja ma dostęp do serwera, więc jej ustawienia i zmienne może zmieniać tylko właściciel.",
     panel_public: "Ukryj panel, zanim wyłączysz logowanie dwuskładnikowe.",
     wrong_password: "Hasło jest nieprawidłowe.",
     second_factor_required: "Podaj kod z aplikacji uwierzytelniającej.",
@@ -661,7 +695,7 @@ export const pl: Messages = {
     database_url_taken: "Ta aplikacja ma już DATABASE_URL. Najpierw go usuń.",
     database_busy: "Baza jest przygotowywana, kopiowana lub przywracana. Spróbuj za chwilę.",
     database_connected: "Najpierw rozłącz wszystkie aplikacje od tej bazy.",
-    github_connected: "Ten serwer jest już połączony z GitHubem. Najpierw go rozłącz.",
+    github_connected: "Twoje konto jest już połączone z GitHubem. Najpierw je rozłącz.",
     github_registration_expired:
       "To połączenie nie zaczęło się tutaj albo wygasło. Połącz ponownie.",
     github_refused: "GitHub odrzucił połączenie. Rozłącz go i połącz ponownie.",

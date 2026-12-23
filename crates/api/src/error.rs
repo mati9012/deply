@@ -38,6 +38,9 @@ pub enum ApiError {
     DomainsUnavailable,
     ServerDomainMissing,
     TwoFactorMissing,
+    TwoFactorRequired,
+    OwnerRequired,
+    ServerAccessProtected,
     PanelPublic,
     ManagedVariable,
     DatabaseUrlTaken,
@@ -158,6 +161,21 @@ impl ApiError {
                 "two_factor_missing",
                 "Turn on two-factor login in your account first.",
             ),
+            Self::TwoFactorRequired => (
+                StatusCode::FORBIDDEN,
+                "two_factor_required",
+                "This account needs two-factor login.",
+            ),
+            Self::OwnerRequired => (
+                StatusCode::FORBIDDEN,
+                "owner_required",
+                "Only the owner of this server can do this.",
+            ),
+            Self::ServerAccessProtected => (
+                StatusCode::FORBIDDEN,
+                "server_access_protected",
+                "This application has access to the server, so only the owner can change its settings and variables.",
+            ),
             Self::PanelPublic => (
                 StatusCode::CONFLICT,
                 "panel_public",
@@ -186,7 +204,7 @@ impl ApiError {
             Self::GitHubConnected => (
                 StatusCode::CONFLICT,
                 "github_connected",
-                "This server is already connected to GitHub. Disconnect it first.",
+                "Your account is already connected to GitHub. Disconnect it first.",
             ),
             Self::GitHubRegistrationExpired => (
                 StatusCode::CONFLICT,

@@ -14,6 +14,7 @@ use crate::{
     ApiState,
     error::ApiError,
     extract::{JsonBody, PathId},
+    guard::require_control,
 };
 
 #[derive(Deserialize)]
@@ -84,6 +85,7 @@ pub async fn set(
     PathId((id, name)): PathId<(ApplicationId, VariableName)>,
     JsonBody(request): JsonBody<VariableRequest>,
 ) -> Result<StatusCode, ApiError> {
+    require_control(&state, &session, id).await?;
     let sealed;
     let value = if request.is_secret {
         sealed = state
@@ -106,6 +108,7 @@ pub async fn remove(
     Extension(session): Extension<SessionRecord>,
     PathId((id, name)): PathId<(ApplicationId, VariableName)>,
 ) -> Result<StatusCode, ApiError> {
+    require_control(&state, &session, id).await?;
     state
         .database
         .remove_environment_entry(id, &name, session.user_id, address.ip())

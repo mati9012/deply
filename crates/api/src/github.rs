@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     sync::Mutex,
     time::{Duration, Instant},
@@ -10,7 +11,7 @@ use axum::{
     http::StatusCode,
 };
 use deply_auth::{generate_session_token, hash_token};
-use deply_core::{RegistrationCode, RepositoryName};
+use deply_core::{RegistrationCode, RepositoryName, UserId};
 use deply_database::{GitHubConnection, SessionRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,24 +22,24 @@ const REGISTRATION_LIFETIME: Duration = Duration::from_hours(1);
 const NAME_SUFFIX_LENGTH: usize = 6;
 
 #[derive(Default)]
-pub struct PendingRegistration(Mutex<Option<(String, Instant)>>);
+pub struct PendingRegistrations(Mutex<HashMap<UserId, (String, Instant)>>);
 
-impl PendingRegistration {
-    fn begin(&self, state: &str) {
+impl PendingRegistrations {
+    fn begin(&self, user_id: UserId, state: &str) {
         if let Ok(mut pending) = self.0.lock() {
-            *pending = Some((hash_token(state), Instant::now()));
+            pending.insert(user_id, (hash_token(state), Instant::now()));
         }
     }
 
-    fn finish(&self, state: &str) -> bool {
+    fn finish(&self, user_id: UserId, state: &str) -> bool {
         let Ok(mut pending) = self.0.lock() else {
             return false;
         };
-        let is_expected = pending.as_ref().is_some_and(|(expected, started)| {
+        let is_expected = pending.get(&user_id).is_some_and(|(expected, started)| {
             *expected == hash_token(state) && started.elapsed() < REGISTRATION_LIFETIME
         });
         if is_expected {
-            *pending = None;
+            pending.remove(&user_id);
         }
         is_expected
     }
@@ -72,19 +73,32 @@ pub struct AvailableRepository {
     default_branch: String,
 }
 
-pub async fn find(State(state): State<ApiState>) -> Result<Json<Value>, ApiError> {
-    let connection = state.database.find_github_connection().await?;
+pub async fn find(
+    State(state): State<ApiState>,
+    Extension(session): Extension<SessionRecord>,
+) -> Result<Json<Value>, ApiError> {
+    let connection = state
+        .database
+        .find_github_connection(session.user_id)
+        .await?;
     let connection = connection.map(|connection| describe(&state, connection));
     Ok(Json(json!({ "connection": connection })))
 }
 
-pub async fn register(State(state): State<ApiState>) -> Result<Json<Registration>, ApiError> {
-    if state.database.find_github_connection().await?.is_some() {
+pub async fn register(
+    State(state): State<ApiState>,
+    Extension(session): Extension<SessionRecord>,
+) -> Result<Json<Registration>, ApiError> {
+    let connection = state
+        .database
+        .find_github_connection(session.user_id)
+        .await?;
+    if connection.is_some() {
         return Err(ApiError::GitHubConnected);
     }
     let token = generate_session_token().map_err(|_| ApiError::Internal)?;
     let token = token.expose();
-    state.github_registration.begin(token);
+    state.github_registration.begin(session.user_id, token);
     let panel = state
         .panel_address()
         .await?
@@ -115,7 +129,10 @@ pub async fn connect(
     Extension(session): Extension<SessionRecord>,
     JsonBody(request): JsonBody<ConnectionRequest>,
 ) -> Result<(StatusCode, Json<Connection>), ApiError> {
-    if !state.github_registration.finish(&request.state) {
+    if !state
+        .github_registration
+        .finish(session.user_id, &request.state)
+    {
         return Err(ApiError::GitHubRegistrationExpired);
     }
     let connection = state
@@ -139,8 +156,9 @@ pub async fn disconnect(
 
 pub async fn repositories(
     State(state): State<ApiState>,
+    Extension(session): Extension<SessionRecord>,
 ) -> Result<Json<Vec<AvailableRepository>>, ApiError> {
-    let repositories = state.engine.github_repositories().await?;
+    let repositories = state.engine.github_repositories(session.user_id).await?;
     Ok(Json(
         repositories
             .into_iter()

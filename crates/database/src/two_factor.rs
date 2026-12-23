@@ -68,7 +68,7 @@ impl Database {
             AuditEntry {
                 user_id: Some(user_id),
                 action: "two_factor.enable",
-                resource: "owner",
+                resource: "account",
                 ip,
                 result: AuditResult::Success,
             },
@@ -126,15 +126,17 @@ impl Database {
 
     pub async fn reset_two_factor(&self) -> Result<(), DatabaseError> {
         let mut transaction = self.pool.begin().await?;
-        sqlx::query(
-            "UPDATE users SET sealed_two_factor_secret = NULL, pending_two_factor_secret = NULL",
+        let owner: Option<UserId> = sqlx::query_scalar(
+            "UPDATE users SET sealed_two_factor_secret = NULL, pending_two_factor_secret = NULL
+             WHERE role = 'owner' RETURNING id",
         )
-        .execute(&mut *transaction)
+        .fetch_optional(&mut *transaction)
         .await?;
         sqlx::query("UPDATE server_domain SET is_panel_public = FALSE")
             .execute(&mut *transaction)
             .await?;
-        sqlx::query("DELETE FROM sessions")
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+            .bind(owner)
             .execute(&mut *transaction)
             .await?;
         insert_audit(

@@ -25,6 +25,7 @@ use crate::{
     ApiState,
     error::ApiError,
     extract::{JsonBody, PathId},
+    guard::require_control,
 };
 
 const CONTROL_WAIT: Duration = Duration::from_secs(15);
@@ -263,6 +264,7 @@ pub async fn update(
     PathId(id): PathId<ApplicationId>,
     JsonBody(request): JsonBody<SettingsRequest>,
 ) -> Result<Json<ApplicationResponse>, ApiError> {
+    require_control(&state, &session, id).await?;
     let updated = state
         .database
         .update_application(id, &request.try_into()?, session.user_id, address.ip())

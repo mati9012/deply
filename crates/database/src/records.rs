@@ -15,6 +15,17 @@ pub struct SessionRecord {
     pub user_id: UserId,
     pub email: String,
     pub has_two_factor: bool,
+    pub is_owner: bool,
+}
+
+#[derive(Serialize, FromRow)]
+pub struct AccountRecord {
+    pub id: UserId,
+    pub email: String,
+    pub is_owner: bool,
+    pub has_two_factor: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(FromRow)]
@@ -23,6 +34,7 @@ pub struct LoginRecord {
     pub email: String,
     pub password_hash: String,
     pub sealed_two_factor_secret: Option<Vec<u8>>,
+    pub is_owner: bool,
 }
 
 #[derive(Clone, Debug, FromRow)]
@@ -82,6 +94,10 @@ pub struct ApplicationRecord {
     pub is_stopped: bool,
     pub is_public: bool,
     pub deploys_on_push: bool,
+    #[serde(skip)]
+    pub github_user_id: Option<UserId>,
+    #[serde(skip)]
+    pub is_owner_controlled: bool,
     pub domain: Option<DomainName>,
     pub database_id: Option<DatabaseId>,
     pub database_name: Option<Slug>,
