@@ -17,7 +17,7 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | Moduł | Odpowiedzialność |
 | --- | --- |
 | `core` | Identyfikatory, sprawdzone wartości, maszyna stanów wdrożenia |
-| `auth` | Hasła, tokeny, kody, limity prób |
+| `auth` | Hasła, tokeny, kody startowe, kody dwuskładnikowe, limity prób |
 | `database` | Migracje i wszystkie zapytania SQL |
 | `compose` | Czyta pliki Compose i wyjaśnia, co nie może działać |
 | `git` | Klient GitHub App, zamiana gałęzi GitHub na commit |
@@ -162,6 +162,7 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Klucz sekretów | Osobny plik dostępny tylko dla Deply | Skradziona kopia bazy jest bez niego bezużyteczna |
 | Porty 80 i 443 | `ip_unprivileged_port_start=80` ustawiane przez skrypt | Działa z rootless Dockerem bez reguł firewalla |
 | Instalacja | Jeden skrypt, który pobiera wydanie i sprawdza jego podpis Sigstore z procesu wydawania tego repozytorium | Podmieniony plik zostanie odrzucony nawet po przejęciu strony wydań |
+| Logowanie dwuskładnikowe | Kody z aplikacji uwierzytelniającej, a po zgubieniu telefonu `deply reset-two-factor` na serwerze | Właściciel zawsze ma dostęp przez SSH, więc nie trzeba pilnować kodów zapasowych |
 | Kopie baz | Na serwerze, zaszyfrowane kluczem sekretów | Nie potrzeba innej usługi. Nie chronią przed utratą serwera; kopie poza nim dojdą później |
 | Przywracanie kopii | Zawsze najpierw kopia obecnego stanu | Zły wybór można cofnąć |
 | Licencja | AGPL-3.0-only | Hostowane modyfikacje pozostają otwarte |

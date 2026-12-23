@@ -14,6 +14,7 @@ mod pushes;
 mod records;
 mod server_domain;
 mod sessions;
+mod two_factor;
 
 use std::time::Duration;
 
@@ -34,7 +35,7 @@ pub use records::{
     ApplicationBackupRecord, ApplicationRecord, ApplicationRestoreRecord, ApplicationSettings,
     BackupKind, BackupRecord, DatabaseRecord, DeploymentLogRecord, DeploymentRecord,
     DeploymentStageRecord, DeploymentSummary, DomainRecord, EnvironmentEntry, GitHubConnection,
-    LiveApplication, NewApplication, ProjectRecord, ServerDomainRecord, SessionRecord,
+    LiveApplication, LoginRecord, NewApplication, ProjectRecord, ServerDomainRecord, SessionRecord,
 };
 pub use sessions::NewSession;
 

@@ -16,6 +16,7 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | --- | --- |
 | Przejęcie świeżego serwera | Rejestracja wymaga 60-bitowego kodu utworzonego na serwerze. Kod działa raz, przez 10 minut i 5 prób. API słucha tylko na adresie loopback. |
 | Kradzież i zgadywanie haseł | Argon2id, 10 prób na minutę z adresu, ta sama praca dla nieznanych adresów e-mail |
+| Logowanie skradzionym hasłem | Opcjonalne logowanie dwuskładnikowe z kodami z aplikacji uwierzytelniającej. Kod działa raz, całe konto ma 10 prób na 15 minut, a włączenie kończy pozostałe sesje |
 | Kradzież sesji | Losowe 256-bitowe tokeny zapisane jako SHA-256, ciasteczka `__Host-` z `HttpOnly`, `Secure` i `SameSite=Strict`, limit 24 godzin bezczynności i 7 dni łącznie |
 | CSRF i DNS rebinding | Sprawdzanie nagłówków `Origin`, `Sec-Fetch-Site` i `Host` |
 | SSRF | Repozytoria tylko w postaci `owner/name` na github.com. Przekierowania nie są śledzone. |

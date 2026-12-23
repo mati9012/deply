@@ -4,6 +4,7 @@ import { ApiError, SIGNED_OUT_EVENT, type Session, get } from "./api";
 import { Layout } from "./components/layout";
 import { ErrorNotice, Loading } from "./components/ui";
 import { LiveProvider } from "./live";
+import { Account } from "./screens/account";
 import { ApplicationLayout } from "./screens/application";
 import { ApplicationBackupsScreen } from "./screens/application-backups";
 import { ApplicationDomains } from "./screens/application-domains";
@@ -86,6 +87,7 @@ export function App() {
           <Route path="databases/:id" element={<DatabaseScreen />} />
           <Route path="domains" element={<Domains />} />
           <Route path="github" element={<GitHub />} />
+          <Route path="account" element={<Account session={session} onChange={setSession} />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

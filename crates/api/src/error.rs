@@ -16,6 +16,10 @@ use serde_json::json;
 pub enum ApiError {
     InvalidRequest(String),
     InvalidCredentials,
+    WrongPassword,
+    SecondFactorRequired,
+    InvalidSecondFactor,
+    TooManySecondFactors,
     InvalidSetupCode,
     Unauthenticated,
     ForeignRequest,
@@ -57,6 +61,26 @@ impl ApiError {
                 StatusCode::UNAUTHORIZED,
                 "invalid_credentials",
                 "The email or password is wrong.",
+            ),
+            Self::WrongPassword => (
+                StatusCode::FORBIDDEN,
+                "wrong_password",
+                "The password is wrong.",
+            ),
+            Self::SecondFactorRequired => (
+                StatusCode::UNAUTHORIZED,
+                "second_factor_required",
+                "Enter the code from your authenticator app.",
+            ),
+            Self::InvalidSecondFactor => (
+                StatusCode::FORBIDDEN,
+                "invalid_second_factor",
+                "The code is wrong or was already used. Wait for the next one.",
+            ),
+            Self::TooManySecondFactors => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_second_factors",
+                "Too many codes were tried. Wait 15 minutes and try again.",
             ),
             Self::InvalidSetupCode => (
                 StatusCode::FORBIDDEN,

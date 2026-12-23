@@ -13,6 +13,7 @@ mod github;
 mod guard;
 mod panel;
 mod projects;
+mod two_factor;
 
 use std::{sync::Arc, time::Duration};
 
@@ -27,6 +28,7 @@ use deply_auth::{PasswordHasher, PasswordHashingFailed, RateLimiter};
 use deply_database::Database;
 use deply_deployment::{DeploymentEngine, Events};
 use deply_monitoring::{Monitor, ServerUsage};
+use deply_secrets::SecretKey;
 use serde_json::{Value, json};
 use tower_http::{set_header::SetResponseHeaderLayer, timeout::TimeoutLayer};
 use url::Url;
@@ -38,6 +40,8 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_AUTH_ATTEMPTS: u32 = 10;
 const AUTH_WINDOW: Duration = Duration::from_mins(1);
+const MAX_SECOND_FACTOR_ATTEMPTS: u32 = 10;
+const SECOND_FACTOR_WINDOW: Duration = Duration::from_mins(15);
 
 const SECURITY_HEADERS: [(HeaderName, HeaderValue); 5] = [
     (
@@ -67,6 +71,8 @@ pub struct ApiState {
     monitor: Arc<Monitor>,
     hasher: PasswordHasher,
     auth_limiter: Arc<RateLimiter>,
+    second_factor_limiter: Arc<RateLimiter>,
+    secret_key: SecretKey,
     origin: Arc<str>,
     host: Arc<str>,
     github_registration: Arc<PendingRegistration>,
@@ -79,6 +85,7 @@ impl ApiState {
         engine: Arc<DeploymentEngine>,
         events: Events,
         monitor: Arc<Monitor>,
+        secret_key: SecretKey,
         public_url: &Url,
         proxy_port: u16,
     ) -> Result<Self, PasswordHashingFailed> {
@@ -89,6 +96,11 @@ impl ApiState {
             monitor,
             hasher: PasswordHasher::new()?,
             auth_limiter: Arc::new(RateLimiter::new(MAX_AUTH_ATTEMPTS, AUTH_WINDOW)),
+            second_factor_limiter: Arc::new(RateLimiter::new(
+                MAX_SECOND_FACTOR_ATTEMPTS,
+                SECOND_FACTOR_WINDOW,
+            )),
+            secret_key,
             origin: public_url.origin().ascii_serialization().into(),
             host: public_url.authority().into(),
             github_registration: Arc::default(),
@@ -102,7 +114,13 @@ pub fn router(state: ApiState) -> Router {
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .layer(from_fn_with_state(state.clone(), guard::limit_attempts));
+    let two_factor = Router::new()
+        .route("/auth/two-factor", post(two_factor::enroll))
+        .route("/auth/two-factor/confirm", post(two_factor::confirm))
+        .route("/auth/two-factor/disable", post(two_factor::disable))
+        .route_layer(from_fn_with_state(state.clone(), guard::limit_attempts));
     let protected = Router::new()
+        .merge(two_factor)
         .route("/auth/logout", post(auth::logout))
         .route("/auth/session", get(auth::session))
         .route("/projects", get(projects::list).post(projects::create))

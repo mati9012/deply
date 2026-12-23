@@ -331,6 +331,13 @@ a.muted {
   border-top: 1px solid var(--border);
 }
 
+.qr-code {
+  width: 200px;
+  max-width: 100%;
+  background: #fff;
+  border-radius: 8px;
+}
+
 .account-email {
   overflow-wrap: anywhere;
   color: var(--muted);

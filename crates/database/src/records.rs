@@ -14,6 +14,15 @@ use time::OffsetDateTime;
 pub struct SessionRecord {
     pub user_id: UserId,
     pub email: String,
+    pub has_two_factor: bool,
+}
+
+#[derive(FromRow)]
+pub struct LoginRecord {
+    pub user_id: UserId,
+    pub email: String,
+    pub password_hash: String,
+    pub sealed_two_factor_secret: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, FromRow)]
