@@ -28,7 +28,9 @@ impl Stack {
         ] {
             for line in docker(list)?.lines() {
                 if line.contains(&self.instance) && line.contains(id) {
-                    found.push_str(line);
+                    let mut names: Vec<&str> = line.split([' ', ',']).collect();
+                    names.sort_unstable();
+                    found.push_str(&names.join(" "));
                     found.push('\n');
                 }
             }
