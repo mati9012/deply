@@ -204,7 +204,7 @@ async fn a_stack_is_isolated_and_keeps_its_data() -> Result<()> {
         let web_container = format!("{}-app-{first_id}", stack.instance);
         let worker = format!("{web_container}-worker");
         run_sql(&database, "INSERT INTO notes VALUES ('kept')")?;
-        assert_isolated(&stack, &database, &worker)?;
+        assert_isolated(&stack, &web_container, &database, &worker)?;
         assert_eq!(docker(&["exec", &worker, "cat", "/greeting"])?, "hello");
         let environment = inspect(&worker, "{{.Config.Env}}")?;
         assert!(!environment.contains(PASSWORD), "{environment}");
@@ -327,7 +327,7 @@ async fn a_stack_is_isolated_and_keeps_its_data() -> Result<()> {
     Ok(())
 }
 
-fn assert_isolated(stack: &Stack, database: &str, worker: &str) -> Result<()> {
+fn assert_isolated(stack: &Stack, main: &str, database: &str, worker: &str) -> Result<()> {
     for container in [database, worker] {
         assert_eq!(
             inspect(
@@ -343,7 +343,10 @@ fn assert_isolated(stack: &Stack, database: &str, worker: &str) -> Result<()> {
             docker(&["exec", &proxy, "getent", "hosts", name]).is_err(),
             "the proxy sees {name}"
         );
-        docker(&["exec", worker, "nslookup", name])?;
+    }
+    docker(&["exec", &proxy, "getent", "hosts", main])?;
+    for name in ["db", "shop-db"] {
+        docker(&["exec", worker, "nc", "-z", name, "5432"])?;
     }
     Ok(())
 }
