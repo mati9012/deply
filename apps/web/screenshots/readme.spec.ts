@@ -9,7 +9,6 @@ const SCREENS = {
   deployment: "/deployments/web-21",
   logs: "/applications/web/logs",
   database: "/databases/shop-db",
-  domains: "/domains",
 };
 
 async function answerWithSampleData(page: Page) {
