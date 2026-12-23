@@ -152,6 +152,7 @@ fn visitor(stack: &Stack, authority: &Authority) -> Result<(Client, u16, u16)> {
         .no_proxy()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(5))
+        .pool_max_idle_per_host(0)
         .tls_certs_merge([authority.issuing_root.clone()])
         .build()?;
     Ok((client, public.http_port, public.https_port))
