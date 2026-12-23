@@ -22,6 +22,7 @@ import { ErrorNotice, Field, Loading } from "../components/ui";
 import { VariableInputs } from "../components/variable-inputs";
 import { useMessages } from "../language";
 import { useAction, useResource } from "../live";
+import { readRepositoryLink } from "../repository";
 import { useDomains } from "./domains";
 
 export function CreateApplication() {
@@ -52,12 +53,14 @@ function CreateApplicationForm({
   const { isBusy, error, run } = useAction();
 
   const save = async (): Promise<Application> => {
+    const source = readRepositoryLink(settings);
+    setSettings(source);
     if (created) {
-      return put<Application>(`/apps/${created.id}`, settings);
+      return put<Application>(`/apps/${created.id}`, source);
     }
     const application = await post<Application>(`/projects/${await project.save()}/apps`, {
       name,
-      ...settings,
+      ...source,
     });
     setCreated(application);
     return application;

@@ -4,6 +4,7 @@ mod databases;
 mod domains;
 mod environment;
 mod events;
+mod github;
 mod log;
 mod log_stream;
 mod routing;
@@ -12,7 +13,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use deply_core::{ApplicationId, DeploymentId, DeploymentStatus, Failure};
 use deply_database::{ApplicationRecord, ClaimedJob, Database, DatabaseError, LiveApplication};
-use deply_git::GitHub;
+use deply_git::{AccessToken, GitHub};
 use deply_proxy::Proxy;
 use deply_runtime::{ApplicationContainer, BuildRequest, ContainerRuntime, ContainerState};
 use deply_secrets::SecretKey;
@@ -24,10 +25,12 @@ use log::DeploymentLog;
 
 pub use control::{ApplicationAction, ControlError};
 pub use databases::DatabaseState;
+pub use deply_git::GitHubAppError;
 pub use domains::Resolver;
 use environment::Environment;
 pub use environment::EnvironmentError;
 pub use events::{Event, Events};
+pub use github::GitHubConnectionError;
 pub use log_stream::ApplicationLog;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -286,14 +289,29 @@ impl DeploymentEngine {
         id: DeploymentId,
         log: &DeploymentLog,
     ) -> Result<String, Failure> {
+        let token = self.open_repository(&application.repository).await?;
+        let built = self.build_with(application, id, token.as_ref(), log).await;
+        if let Some(token) = &token {
+            self.github.revoke(token).await;
+        }
+        built
+    }
+
+    async fn build_with(
+        &self,
+        application: &ApplicationRecord,
+        id: DeploymentId,
+        token: Option<&AccessToken>,
+        log: &DeploymentLog,
+    ) -> Result<String, Failure> {
         use DeploymentStatus::{Building, Built, Preparing};
         let commit = self
             .github
-            .resolve_commit(&application.repository, &application.branch)
+            .resolve_commit(&application.repository, &application.branch, token)
             .await?;
         let subject = self
             .github
-            .commit_subject(&application.repository, &commit)
+            .commit_subject(&application.repository, &commit, token)
             .await;
         self.database
             .save_commit(id, &commit, subject.as_deref())
@@ -311,6 +329,7 @@ impl DeploymentEngine {
             .build(BuildRequest {
                 deployment_id: id,
                 clone_url: self.github.clone_url(&application.repository),
+                access_token: token.map(|token| token.expose().to_owned()),
                 commit,
                 log: log.sender(),
             })

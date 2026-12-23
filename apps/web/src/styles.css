@@ -842,6 +842,56 @@ input::placeholder {
   background: var(--elevated);
 }
 
+.repository-list {
+  max-height: 260px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  list-style: none;
+}
+
+.repository-list > li > button {
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.repository-list > li > button:hover {
+  background: var(--active);
+}
+
+.repository-list > li > button,
+.repository-list > li:not(:has(button)) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.connection {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 720px;
+  padding: 24px;
+}
+
+.connection ol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 20px;
+}
+
 .form-aside {
   flex: 1 1 280px;
   display: flex;

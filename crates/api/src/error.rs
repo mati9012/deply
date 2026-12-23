@@ -7,7 +7,7 @@ use axum::{
 use deply_auth::PasswordHashingFailed;
 use deply_core::InvalidValue;
 use deply_database::DatabaseError;
-use deply_deployment::{ControlError, EnvironmentError};
+use deply_deployment::{ControlError, EnvironmentError, GitHubAppError, GitHubConnectionError};
 use deply_monitoring::MonitoringError;
 use deply_secrets::SealingFailed;
 use serde_json::json;
@@ -30,6 +30,10 @@ pub enum ApiError {
     ManagedVariable,
     DatabaseUrlTaken,
     DatabaseBusy,
+    GitHubConnected,
+    GitHubRegistrationExpired,
+    GitHubRefused,
+    GitHubUnavailable,
     BodyTooLarge,
     UnsupportedMediaType,
     TooManyAttempts,
@@ -113,6 +117,26 @@ impl ApiError {
                 "database_busy",
                 "The database is being prepared or restored. Try again shortly.",
             ),
+            Self::GitHubConnected => (
+                StatusCode::CONFLICT,
+                "github_connected",
+                "This server is already connected to GitHub. Disconnect it first.",
+            ),
+            Self::GitHubRegistrationExpired => (
+                StatusCode::CONFLICT,
+                "github_registration_expired",
+                "This GitHub registration was not started here or has expired. Connect again.",
+            ),
+            Self::GitHubRefused => (
+                StatusCode::CONFLICT,
+                "github_refused",
+                "GitHub refused the connection. Disconnect it and connect again.",
+            ),
+            Self::GitHubUnavailable => (
+                StatusCode::BAD_GATEWAY,
+                "github_unavailable",
+                "GitHub did not respond correctly. Try again shortly.",
+            ),
             Self::BodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "body_too_large",
@@ -176,6 +200,21 @@ impl From<ControlError> for ApiError {
             ControlError::Runtime(error) => {
                 tracing::error!(?error, "runtime error");
                 Self::Internal
+            }
+        }
+    }
+}
+
+impl From<GitHubConnectionError> for ApiError {
+    fn from(error: GitHubConnectionError) -> Self {
+        match error {
+            GitHubConnectionError::Database(DatabaseError::AlreadyExists) => Self::GitHubConnected,
+            GitHubConnectionError::Database(error) => error.into(),
+            GitHubConnectionError::Sealing(error) => error.into(),
+            GitHubConnectionError::GitHub(GitHubAppError::Unavailable) => Self::GitHubUnavailable,
+            GitHubConnectionError::GitHub(error) => {
+                tracing::warn!(?error, "GitHub connection error");
+                Self::GitHubRefused
             }
         }
     }

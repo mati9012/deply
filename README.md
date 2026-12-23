@@ -13,7 +13,7 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 - Web panel in English and Polish, for desktop and phone, embedded in the server binary
 - Owner account created with a one-time code, sessions and an audit log
 - Projects and applications
-- Deployments from public GitHub repositories with a Dockerfile
+- Deployments from public and private GitHub repositories with a Dockerfile, picked from a list or pasted as a link
 - Builds in a disposable, unprivileged BuildKit container with CPU, memory and time limits
 - Zero-downtime switching: a version that fails its health check never receives traffic
 - Deployment history, build logs and live events over WebSocket
@@ -28,7 +28,7 @@ Deply is a self-hosted deployment platform for your own VPS. Point it at a Git r
 
 ## Not built yet
 
-Private repositories, webhooks, deleting applications and databases, backups outside the server, and the installer.
+Webhooks, deleting applications and databases, backups outside the server, and the installer.
 
 ## Run it locally
 
@@ -103,6 +103,9 @@ curl -H 'Host: whoami.demo.localhost' http://localhost:8081
 | POST | `/api/v1/deployments/{id}/cancel` | Cancel before traffic is switched |
 | POST | `/api/v1/deployments/{id}/restore` | Deploy this version again without a build |
 | GET | `/api/v1/deployments/{id}/logs?after=0` | Deployment log |
+| GET, POST, DELETE | `/api/v1/github` | The GitHub connection: show, finish, remove |
+| POST | `/api/v1/github/registration` | Start connecting GitHub |
+| GET | `/api/v1/github/repositories` | Repositories Deply can read |
 | GET | `/api/v1/server` | CPU, memory and disk of the server |
 | GET | `/api/v1/ws` | Live events over WebSocket |
 

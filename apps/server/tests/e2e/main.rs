@@ -6,6 +6,7 @@ mod domains;
 mod environment;
 mod events;
 mod failures;
+mod github;
 mod harness;
 mod logs;
 mod panel;

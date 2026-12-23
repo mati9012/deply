@@ -19,6 +19,8 @@ Deply zakłada, że klienci API, repozytoria, pliki Dockerfile, zbudowane obrazy
 | Kradzież sesji | Losowe 256-bitowe tokeny zapisane jako SHA-256, ciasteczka `__Host-` z `HttpOnly`, `Secure` i `SameSite=Strict`, limit 24 godzin bezczynności i 7 dni łącznie |
 | CSRF i DNS rebinding | Sprawdzanie nagłówków `Origin`, `Sec-Fetch-Site` i `Host` |
 | SSRF | Repozytoria tylko w postaci `owner/name` na github.com. Przekierowania nie są śledzone. |
+| Dostęp do prywatnych repozytoriów | Prywatna GitHub App właściciela z samym odczytem wybranych repozytoriów. Jej klucz jest szyfrowany tak jak sekrety aplikacji. Każdy build dostaje token do jednego repozytorium, wysyłany tylko do github.com, ukryty w logu i unieważniany po buildzie. |
+| Podrobione połączenie z GitHubem | Losowa jednorazowa wartość, ważna godzinę, wiąże odpowiedź GitHuba z żądaniem z panelu |
 | Wrogi Dockerfile | Jednorazowy rootless BuildKit w osobnej sieci, bez socketu Dockera, ścieżek hosta i sekretów serwera, z limitem 2 GB pamięci, najwyżej 2 CPU, 1024 procesów i 15 minut |
 | Obraz podszywający się pod inny | Obrazy uruchamiane po identyfikatorze treści, a własne obrazy Deply przypięte do digestów |
 | Skradziona kopia bazy | Sekrety aplikacji są zaszyfrowane kluczem z osobnego pliku z prawami 600. API nigdy ich nie zwraca. |
@@ -38,6 +40,7 @@ Testy e2e sprawdzają większość z nich, próbując je złamać.
 - Kontenery builda działają bez domyślnych profili seccomp i AppArmor, bo rootless BuildKit musi tworzyć przestrzenie nazw. Zewnętrzną granicą jest rootless Docker.
 - Kto kontroluje demona Dockera lub działa jako użytkownik Deply, odczyta sekrety aplikacji, bo kontenery potrzebują ich jawnie. Aplikacja może też wypisać własne sekrety w postaci, której Deply nie rozpozna.
 - Każdy lokalny użytkownik serwera może słuchać na portach od 80 wzwyż, bo wymaga tego rootless Docker.
+- Dockerfile może w czasie builda odczytać token do własnego repozytorium. Token czyta tylko to repozytorium. Po anulowanym buildzie nie jest unieważniany i wygasa w ciągu godziny.
 - Build nie ma limitu miejsca na dysku, a stare obrazy nie są jeszcze usuwane.
 - Licznik prób jest w pamięci i liczy po adresie sieciowym. Za reverse proxy wszyscy klienci mieliby jeden adres.
 - Kopie leżą na tym samym serwerze co dane, więc nie pomogą po utracie całego serwera.

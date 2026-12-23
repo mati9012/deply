@@ -188,3 +188,11 @@ pub struct BackupRecord {
     pub finished_at: Option<OffsetDateTime>,
     pub size_bytes: Option<i64>,
 }
+
+#[derive(FromRow)]
+pub struct GitHubConnection {
+    pub app_id: i64,
+    pub slug: String,
+    pub owner: String,
+    pub sealed_private_key: Vec<u8>,
+}

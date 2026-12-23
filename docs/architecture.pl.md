@@ -19,7 +19,7 @@ gość ──> Caddy ──> kontener aplikacji (sieć prywatna)
 | `core` | Identyfikatory, sprawdzone wartości, maszyna stanów wdrożenia |
 | `auth` | Hasła, tokeny, kody, limity prób |
 | `database` | Migracje i wszystkie zapytania SQL |
-| `git` | Zamiana gałęzi GitHub na commit |
+| `git` | Klient GitHub App, zamiana gałęzi GitHub na commit |
 | `secrets` | Plik klucza i szyfrowanie z uwierzytelnieniem |
 | `runtime` | Trait `ContainerRuntime` i jego implementacja dla Dockera |
 | `proxy` | Konfiguracja Caddy i health checki |
@@ -48,6 +48,12 @@ Zastąpiona wersja ma status `successful`. Każde wdrożenie pamięta własny po
 Deply sam numeruje wersje: `v0.1.0`, `v0.1.1` i tak dalej. Przywrócenie wersji tworzy nowe wdrożenie ze starym numerem wersji i obrazem, które przechodzi od razu z `preparing` do `starting`.
 
 Wdrożenie można anulować do etapu `switching_traffic`. Worker zatrzymuje build albo nowy kontener, a stara wersja działa dalej.
+
+## GitHub
+
+Właściciel łączy GitHub z panelu. Deply wysyła GitHubowi manifest prywatnej aplikacji z odczytem kodu, a GitHub wraca do `/github` w panelu z jednorazowym kodem. Panel przekazuje kod do API, które wymienia go na klucz aplikacji. Potem właściciel wybiera repozytoria na GitHubie.
+
+Przy każdym buildzie Deply pyta, czy aplikacja widzi repozytorium. Jeśli tak, tworzy token ograniczony do tego repozytorium i daje go BuildKitowi; jeśli nie, czyta repozytorium jako publiczne. GitHub nigdy nie musi łączyć się z serwerem, więc działa to z panelem na adresie loopback.
 
 ## Panel
 
@@ -98,7 +104,9 @@ Przy starcie Deply przywraca przerwane zadania do kolejki, usuwa niedokończone 
 | Sieć builda | Internet w osobnej sieci | Build musi pobrać zależności |
 | Reverse proxy | Caddy | Później automatyczne HTTPS, bez socketu Dockera |
 | Pierwszy start | Jednorazowy kod, tylko loopback | Nikt inny nie przejmie serwera pierwszy |
-| Źródła Git | Publiczne repozytoria na github.com | Brak SSRF. Prywatne dojdą z GitHub App |
+| Źródła Git | Tylko repozytoria na github.com | Brak SSRF |
+| Prywatne repozytoria | GitHub App tworzona przez właściciela z manifestu | Sam odczyt, tylko wybrane repozytoria, bez wspólnego sekretu Deply i bez publicznej trasy |
+| Logowanie przez GitHub | Brak | Skradzione konto GitHub nie może otwierać serwera |
 | Panel | React i Vite wbudowane w plik wykonywalny | Jeden adres, bez CORS, bez Node.js na serwerze |
 | Języki panelu | Angielski i polski | Wybór według przeglądarki, pamiętany na urządzeniu |
 | Nieukończone sekcje | Ukryte | Żadnych martwych linków |

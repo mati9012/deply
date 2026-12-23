@@ -6,6 +6,7 @@ mod deployments;
 mod domains;
 mod environment;
 mod error;
+mod github;
 mod jobs;
 mod records;
 mod sessions;
@@ -28,7 +29,8 @@ pub use jobs::ClaimedJob;
 pub use records::{
     ApplicationRecord, ApplicationSettings, BackupKind, BackupRecord, DatabaseRecord,
     DeploymentLogRecord, DeploymentRecord, DeploymentStageRecord, DeploymentSummary, DomainRecord,
-    EnvironmentEntry, LiveApplication, NewApplication, ProjectRecord, SessionRecord,
+    EnvironmentEntry, GitHubConnection, LiveApplication, NewApplication, ProjectRecord,
+    SessionRecord,
 };
 pub use sessions::NewSession;
 

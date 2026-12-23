@@ -515,6 +515,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "deply-api",
  "deply-auth",
  "deply-database",
@@ -526,6 +527,8 @@ dependencies = [
  "deply-secrets",
  "futures-util",
  "reqwest",
+ "ring",
+ "rustls-pki-types",
  "serde_json",
  "sqlx",
  "tokio",
@@ -616,8 +619,11 @@ dependencies = [
 name = "deply-git"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "deply-core",
  "reqwest",
+ "ring",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror",

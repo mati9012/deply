@@ -19,6 +19,7 @@ import { Databases } from "./screens/databases";
 import { DeploymentScreen } from "./screens/deployment";
 import { Deployments } from "./screens/deployments";
 import { Domains } from "./screens/domains";
+import { GitHub } from "./screens/github";
 import { Login } from "./screens/login";
 import { NotFound } from "./screens/not-found";
 import { Overview } from "./screens/overview";
@@ -82,6 +83,7 @@ export function App() {
           <Route path="databases/new" element={<CreateDatabase />} />
           <Route path="databases/:id" element={<DatabaseScreen />} />
           <Route path="domains" element={<Domains />} />
+          <Route path="github" element={<GitHub />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

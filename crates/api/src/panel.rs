@@ -1,17 +1,16 @@
 use axum::{
+    extract::State,
     http::{HeaderValue, Method, Uri, header},
     response::{IntoResponse, Response},
 };
 use rust_embed::RustEmbed;
 
-use crate::error::ApiError;
+use crate::{ApiState, error::ApiError};
 
 const ENTRY: &str = "index.html";
 const HASHED_FILES: &str = "assets/";
-const CONTENT_SECURITY_POLICY: HeaderValue = HeaderValue::from_static(
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; \
-     connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-);
+const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; \
+     connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action";
 const REVALIDATED: HeaderValue = HeaderValue::from_static("no-cache");
 const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 
@@ -20,7 +19,11 @@ const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=3153600
 #[allow_missing = true]
 struct PanelFiles;
 
-pub async fn serve(method: Method, uri: Uri) -> Result<Response, ApiError> {
+pub async fn serve(
+    State(state): State<ApiState>,
+    method: Method,
+    uri: Uri,
+) -> Result<Response, ApiError> {
     let path = uri.path().trim_start_matches('/');
     if !matches!(method, Method::GET | Method::HEAD) || path == "api" || path.starts_with("api/") {
         return Err(ApiError::NotFound);
@@ -37,10 +40,15 @@ pub async fn serve(method: Method, uri: Uri) -> Result<Response, ApiError> {
     } else {
         REVALIDATED
     };
+    let policy = format!(
+        "{CONTENT_SECURITY_POLICY} {}/settings/apps/new",
+        state.engine.github_origin()
+    );
+    let policy = HeaderValue::try_from(policy).map_err(|_| ApiError::Internal)?;
     Ok((
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
-            (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
+            (header::CONTENT_SECURITY_POLICY, policy),
             (header::CACHE_CONTROL, caching),
         ],
         file.data,

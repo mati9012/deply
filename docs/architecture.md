@@ -19,7 +19,7 @@ visitor ──> Caddy ──> application container (private network)
 | `core` | Identifiers, validated values, deployment state machine |
 | `auth` | Password hashing, tokens, setup codes, attempt limits |
 | `database` | Migrations and every SQL query |
-| `git` | Resolves a GitHub branch to a commit |
+| `git` | GitHub App client, resolves a GitHub branch to a commit |
 | `secrets` | Key file and authenticated encryption |
 | `runtime` | `ContainerRuntime` trait and its Docker implementation |
 | `proxy` | Caddy configuration and health probes |
@@ -48,6 +48,12 @@ A version that has been replaced has the status `successful`. Each deployment ke
 Deply numbers versions itself: `v0.1.0`, `v0.1.1` and so on. Restoring a version creates a new deployment that keeps the old version number and image, and goes straight from `preparing` to `starting`.
 
 A deployment can be cancelled until `switching_traffic`. The worker stops the build or the new container and the old version stays live.
+
+## GitHub
+
+The owner connects GitHub from the panel. Deply sends GitHub a manifest of a private app with read access to code, and GitHub returns to `/github` in the panel with a one-time code. The panel passes the code to the API, which exchanges it for the key of the app. The owner then chooses repositories on GitHub.
+
+For each build Deply asks whether the app can see the repository. If so, it creates a token limited to that repository and gives it to BuildKit; otherwise the repository is read as a public one. GitHub never has to reach the server, so this works with a panel on a loopback address.
 
 ## Panel
 
@@ -98,7 +104,9 @@ On start, Deply puts interrupted jobs back in the queue, removes unfinished cont
 | Build network | Internet access on a separate network | Builds need to download dependencies |
 | Reverse proxy | Caddy | Automatic HTTPS later, no Docker socket needed |
 | First start | One-time code, loopback only | Nobody else can claim the server first |
-| Git sources | Public repositories on github.com | No SSRF. Private ones come with the GitHub App |
+| Git sources | Repositories on github.com only | No SSRF |
+| Private repositories | A GitHub App created by the owner from a manifest | Read-only, limited to chosen repositories, no shared secret of Deply and no public route |
+| Signing in with GitHub | Not supported | A stolen GitHub account must not open the server |
 | Panel | React and Vite, embedded in the binary | One address, no CORS, no Node.js on the server |
 | Panel languages | English and Polish | Chosen from the browser, remembered per device |
 | Unfinished sections | Hidden | No dead links |

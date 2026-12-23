@@ -81,6 +81,11 @@ validated_text!(
     is_variable_value,
     "Use at most 16384 bytes without null characters."
 );
+validated_text!(
+    RegistrationCode,
+    is_registration_code,
+    "This is not a GitHub registration code."
+);
 validated_text!(CommitSha, is_commit_sha, "This is not a full commit SHA.");
 validated_text!(
     EmailAddress,
@@ -116,6 +121,13 @@ fn is_repository_name(value: &str) -> bool {
         && name != "."
         && name != ".."
         && !name.to_ascii_lowercase().ends_with(".git")
+}
+
+fn is_registration_code(value: &str) -> bool {
+    (1..=200).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }
 
 fn is_repository_owner(owner: &str) -> bool {
@@ -231,8 +243,8 @@ impl ResourceLimits {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_branch_name, is_domain_name, is_email, is_health_path, is_repository_name, is_slug,
-        is_variable_name, is_variable_value,
+        is_branch_name, is_domain_name, is_email, is_health_path, is_registration_code,
+        is_repository_name, is_slug, is_variable_name, is_variable_value,
     };
 
     #[test]
@@ -266,6 +278,16 @@ mod tests {
             "",
         ] {
             assert!(!is_repository_name(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn rejects_registration_codes_that_could_change_the_request() {
+        assert!(is_registration_code(
+            "a180b1a3d263c81bc6441d7b990bae27d4c10679"
+        ));
+        for value in ["", "a/b", "../user", "a?b", "a b", "a%2fb"] {
+            assert!(!is_registration_code(value), "{value}");
         }
     }
 

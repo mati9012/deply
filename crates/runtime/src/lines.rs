@@ -5,15 +5,23 @@ const MAX_LINE_BYTES: usize = 2048;
 #[derive(Default)]
 pub struct LineBuffer {
     pending: Vec<u8>,
+    hidden: HiddenValues,
 }
 
 impl LineBuffer {
+    pub fn new(hidden: HiddenValues) -> Self {
+        Self {
+            pending: Vec::new(),
+            hidden,
+        }
+    }
+
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
         let mut lines = Vec::new();
         for byte in bytes {
             if *byte == b'\n' {
                 lines.extend(self.take());
-            } else if self.pending.len() < MAX_LINE_BYTES {
+            } else if self.pending.len() < MAX_LINE_BYTES + self.hidden.longest() {
                 self.pending.push(*byte);
             }
         }
@@ -21,7 +29,7 @@ impl LineBuffer {
     }
 
     pub fn take(&mut self) -> Option<String> {
-        readable_line(&std::mem::take(&mut self.pending), &HiddenValues::default())
+        readable_line(&std::mem::take(&mut self.pending), &self.hidden)
     }
 }
 

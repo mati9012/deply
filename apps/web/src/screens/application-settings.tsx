@@ -4,6 +4,7 @@ import { SettingsFields } from "../components/settings-fields";
 import { ErrorNotice } from "../components/ui";
 import { useMessages } from "../language";
 import { useAction } from "../live";
+import { readRepositoryLink } from "../repository";
 import { useApplication } from "./application";
 
 export function ApplicationSettings() {
@@ -24,7 +25,9 @@ export function ApplicationSettings() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     run(async () => {
-      await put(`/apps/${application.id}`, settings);
+      const source = readRepositoryLink(settings);
+      await put(`/apps/${application.id}`, source);
+      setSettings(source);
       setSaved(true);
       reload();
     });

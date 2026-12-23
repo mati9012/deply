@@ -19,6 +19,8 @@ Deply assumes that API clients, repositories, Dockerfiles, built images and runn
 | Session theft | Random 256-bit tokens stored as SHA-256, `__Host-` cookies with `HttpOnly`, `Secure` and `SameSite=Strict`, 24-hour idle and 7-day total limits |
 | CSRF and DNS rebinding | `Origin`, `Sec-Fetch-Site` and `Host` checks on requests |
 | Server-side request forgery | Repositories are `owner/name` on github.com only. Redirects are never followed. |
+| Access to private repositories | A private GitHub App of the owner with read-only access to chosen repositories. Its key is encrypted like application secrets. Each build gets a token for one repository, sent only to github.com, hidden in the log and revoked after the build. |
+| Forged GitHub connection | A random one-time value, valid for an hour, ties the answer from GitHub to a request made in the panel |
 | Hostile Dockerfile | A disposable rootless BuildKit container on its own network, without the Docker socket, host paths or server secrets, limited to 2 GB of memory, at most 2 CPUs, 1024 processes and 15 minutes |
 | Hostile image replacing another | Images run by content ID, and Deply's own images are pinned to digests |
 | Stolen database copy | Application secrets are encrypted with a key kept in a separate file with mode 600. The API never returns them. |
@@ -38,6 +40,7 @@ The end-to-end tests check most of these by trying to break them.
 - Build containers run without the default seccomp and AppArmor profiles because rootless BuildKit needs to create namespaces. Rootless Docker is the outer boundary.
 - Anyone who controls the Docker daemon or runs as the Deply user can read application secrets, because containers need them in plain text. An application can also print its own secrets in a form Deply does not recognise.
 - Every local user of the server can listen on ports from 80 up, because rootless Docker needs it.
+- A Dockerfile can read the token of its own repository during the build. The token reads only that repository. After a cancelled build it is not revoked and expires within an hour.
 - Build disk usage has no quota and old images are not removed yet.
 - The attempt limit is kept in memory and counts by network address. Behind a reverse proxy, all clients would share one address.
 - Backups are stored on the same server as the data, so they do not help when the whole server is lost.
