@@ -21,9 +21,12 @@ cat > "$FIREWALL" <<'FIREWALL'
 #!/usr/bin/env bash
 set -euo pipefail
 
-child="$(cat "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dockerd-rootless/child_pid")"
+state="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dockerd-rootless"
+child="$(cat "$state/child_pid")"
+network="$state/netns"
+[[ -e $network ]] || network="/proc/$child/ns/net"
 inside() {
-    nsenter --user --preserve-credentials --net --target "$child" "$@"
+    nsenter --user --preserve-credentials --mount --target "$child" nsenter --net="$network" "$@"
 }
 
 interface="$(inside ip -4 route show default | awk '{ print $5; exit }')"
